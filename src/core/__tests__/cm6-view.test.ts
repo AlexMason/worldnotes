@@ -84,6 +84,26 @@ describe('live preview', () => {
     ])
   })
 
+  it('activates only the caret row of a table: separator and other rows keep their layout', () => {
+    mount('| a | **b** |\n|---|---|\n| c | d |\nafter')
+    caret(text().indexOf('c'))
+    expect(lines().map((l) => l.classList.contains('wn-line-active'))).toEqual([
+      false,
+      false,
+      true,
+      false,
+    ])
+    expect(lines()[1]!.classList.contains('wn-table-sep-collapsed')).toBe(true)
+    // Other rows keep pipes and markup collapsed; the caret row shows its
+    // pipes as zero-width wn-table-pipe marks.
+    expect(lines()[0]!.querySelectorAll('.wn-table-pipe, .wn-punct')).toHaveLength(0)
+    const pipes = Array.from(lines()[2]!.querySelectorAll('.wn-table-pipe'))
+    expect(pipes.map((p) => p.textContent)).toEqual(['|', '|', '|'])
+    caret(text().indexOf('---'))
+    expect(lines()[1]!.classList.contains('wn-table-sep-collapsed')).toBe(false)
+    expect(lines()[0]!.classList.contains('wn-line-active')).toBe(false)
+  })
+
   it('collapsed image line shows a safe <img>; collapsed bullet is an aria-hidden widget', () => {
     mount('![alt](https://x.test/a.png)\n- item\nx')
     caret(text().length)

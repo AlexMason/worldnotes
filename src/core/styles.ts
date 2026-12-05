@@ -268,7 +268,7 @@ export const EDITOR_CONTENT_CSS = `
 .wn-align-center { text-align: center; }
 .wn-align-right { text-align: right; }
 /* Pipes are grammar, not content — hidden in the reader (cells own the
-   layout); the editor dims them while the caret is in the table. */
+   layout); the editor shows them zero-width and dimmed on the caret's row. */
 .wn-table-row .wn-punct { display: none; }
 
 /* Wiki link — solid underline when the target page exists. Links to pages

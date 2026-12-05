@@ -6,8 +6,9 @@
 //
 // Rendering: each claimed row becomes a single 'table-row' token. The reader
 // (`renderToHTML`) emits pipe punct spans + per-cell spans, split on '|' so
-// the text is the exact source line; the editor (`decorate`) hides the pipes
-// and marks each cell. Both read the same `rowSegments`.
+// the text is the exact source line; the editor (`decorate`) marks each cell
+// and keeps pipes zero-width (hidden, faint on the caret's row). Both read
+// the same `rowSegments`.
 //
 // Reader layout is FLEX, not display:table, deliberately
 // (docs/architecture.md); the editor gives cells proportional widths.
@@ -220,11 +221,15 @@ const tableDef: BlockDef = {
   },
 
   // Editor only: the separator collapses to zero height unless the caret is
-  // in the table (block-expanded), where its dashes read as dimmed text.
+  // on it, where its dashes read as dimmed text.
   inactiveLineClass(index: number, state?: unknown): string | undefined {
     const s = state as TableState
     return index === s.sepIndex ? 'wn-table-sep-collapsed' : undefined
   },
+
+  // Editor only: just the caret's row shows its markup, so entering a table
+  // never re-lays out the other rows (cells stay where the click landed).
+  activation: 'line',
 }
 
 interface RowSegment {
@@ -287,19 +292,23 @@ export const tablePlugin: ContentPlugin = {
   },
 
   /**
-   * Editor row: pipes and outer edges hidden (dimmed while the table is
-   * active), each cell an inline-block mark with its column width and
-   * alignment plus inline spans for its content; a zero-length cell gets a
-   * same-width spacer widget so columns stay aligned.
+   * Editor row: pipes and outer edges are hidden, and on the caret's row
+   * shown as zero-width `wn-table-pipe` marks (faint, no layout change); each
+   * cell an inline-block mark with its column width and alignment plus
+   * inline spans for its content; a zero-length cell gets a same-width
+   * spacer widget so columns stay aligned.
    */
   decorate(token: Token, context: DecorateContext): DecorationSpan[] {
     const meta = token.meta as RowMeta
     const out: DecorationSpan[] = []
+    const pipe = (from: number, to: number): void => {
+      out.push({ kind: 'hide', from, to, activeCls: 'wn-table-pipe' })
+    }
     for (const s of rowSegments(token.raw, meta)) {
       const end = s.from + s.text.length
-      if (s.from > 0) out.push({ kind: 'hide', from: s.from - 1, to: s.from })
+      if (s.from > 0) pipe(s.from - 1, s.from)
       if (s.outer) {
-        if (end > s.from) out.push({ kind: 'hide', from: s.from, to: end })
+        if (end > s.from) pipe(s.from, end)
         continue
       }
       const width = meta.widths[s.col] ?? ''

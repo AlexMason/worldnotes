@@ -222,14 +222,24 @@ describe('table decorate', () => {
     expect(widths[0]).toBe(92)
   })
 
-  it('pipes and outer edges hide; an empty cell gets a same-width spacer widget', () => {
+  it('pipes and outer edges hide (zero-width wn-table-pipe while active); an empty cell gets a same-width spacer widget', () => {
     const { spans } = decorateDocument(TABLE, defaultPlugins)
     const row2 = spans.filter((s) => s.line === 2)
     const rowStart = TABLE.lastIndexOf('\n') + 1
     const pipes = [...'| a || '].flatMap((c, i) => (c === '|' ? [rowStart + i] : []))
     for (const p of pipes) {
-      expect(row2).toContainEqual(expect.objectContaining({ kind: 'hide', from: p, to: p + 1 }))
+      expect(row2).toContainEqual({
+        kind: 'hide',
+        from: p,
+        to: p + 1,
+        line: 2,
+        activeCls: 'wn-table-pipe',
+      })
     }
+    // The trailing outer edge (one space) is a pipe span too.
+    expect(row2).toContainEqual(
+      expect.objectContaining({ kind: 'hide', from: TABLE.length - 1, activeCls: 'wn-table-pipe' }),
+    )
     const spacer = row2.find((s) => s.kind === 'widget')
     const header = spans.filter((s) => s.line === 0 && s.kind === 'mark')
     expect(spacer).toMatchObject({ from: pipes[2], widget: { type: 'cell-spacer' } })

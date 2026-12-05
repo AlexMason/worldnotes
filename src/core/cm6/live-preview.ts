@@ -3,8 +3,9 @@
 // plugins' own `decorate` decisions over the reader's document model) says
 // what each source range means; this ViewPlugin only maps those spans to CM6
 // decorations, collapsing grammar punctuation on every line the selection
-// does not touch. Block-expand: every line of a fence/table expands when the
-// caret is on any of them.
+// does not touch. Block-expand: every line of a fence expands when the caret
+// is on any of them; regions with `activation: 'line'` (tables) expand only
+// the touched lines.
 
 import { Decoration, ViewPlugin } from '@codemirror/view'
 import type { DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
@@ -21,7 +22,10 @@ import { widgetFor } from './widgets'
  */
 export const refreshDecorations = StateEffect.define<null>()
 
-/** Source line indices (0-based) the selection touches, block-expanded. */
+/**
+ * Source line indices (0-based) the selection touches, block-expanded for
+ * regions whose `BlockDef.activation` is 'block' (the default).
+ */
 export function activeLineSet(state: EditorState, blocks: BlockRegion[]): Set<number> {
   const active = new Set<number>()
   for (const r of state.selection.ranges) {
@@ -30,6 +34,7 @@ export function activeLineSet(state: EditorState, blocks: BlockRegion[]): Set<nu
     for (let l = first; l <= last; l++) active.add(l)
   }
   for (const region of blocks) {
+    if (region.def.activation === 'line') continue
     for (let l = region.startLine; l <= region.endLine; l++) {
       if (!active.has(l)) continue
       for (let k = region.startLine; k <= region.endLine; k++) active.add(k)
@@ -45,6 +50,17 @@ const activeLineDeco = Decoration.line({ class: 'wn-line-active' })
 
 function joinCls(...parts: (string | undefined)[]): string {
   return parts.filter(Boolean).join(' ')
+}
+
+/** Active-line mark of a `hide` span with `activeCls`, one per class. */
+const dimmed = new Map<string, Decoration>()
+function dimmedDeco(cls: string): Decoration {
+  let deco = dimmed.get(cls)
+  if (!deco) {
+    deco = Decoration.mark({ class: `wn-punct ${cls}` })
+    dimmed.set(cls, deco)
+  }
+  return deco
 }
 
 /** Pure span → decoration mapping; exported for tests. */
@@ -77,7 +93,10 @@ export function buildDecorations(
         break
       }
       case 'hide':
-        if (sp.to > sp.from) ranges.push((isActive ? punctDeco : hideDeco).range(sp.from, sp.to))
+        if (sp.to > sp.from) {
+          const deco = !isActive ? hideDeco : sp.activeCls ? dimmedDeco(sp.activeCls) : punctDeco
+          ranges.push(deco.range(sp.from, sp.to))
+        }
         break
       case 'replace':
         if (sp.to > sp.from) {

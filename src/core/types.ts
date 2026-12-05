@@ -76,6 +76,13 @@ export interface BlockHelpers {
  * @property inactiveLineClass - Optional editor-only per-line class applied
  *                           while the line is collapsed (table separator
  *                           zero-height); the reader never uses it
+ * @property activation    - Editor-only: which lines expand to source when
+ *                           the selection touches a region line. 'block'
+ *                           (default) expands every line of the region (a
+ *                           fence reads as one unit); 'line' expands only the
+ *                           touched lines (table rows: entering a table never
+ *                           re-lays out the rows the caret is not on). The
+ *                           reader never uses it
  */
 export interface BlockDef {
   type: string
@@ -90,6 +97,7 @@ export interface BlockDef {
   wrapperClass: string
   lineClass?(index: number, state?: unknown): string | undefined
   inactiveLineClass?(index: number, state?: unknown): string | undefined
+  activation?: 'block' | 'line'
 }
 
 /**
@@ -243,7 +251,7 @@ export interface StaticRenderContext extends LinkContext {
  *               the line start).
  * - `mark`    — class/attrs on a source range, always visible.
  * - `hide`    — grammar punctuation: removed while the line is collapsed,
- *               dimmed (`wn-punct`) while the line is active.
+ *               dimmed (`wn-punct`, plus `activeCls`) while the line is active.
  * - `replace` — like `hide`, but the collapsed state shows `widget`.
  * - `widget`  — zero-width widget at `from` (`widget` required).
  */
@@ -263,7 +271,7 @@ export interface DecorationSpan {
   cls?: string
   /** Applied only while the line is collapsed. */
   inactiveCls?: string
-  /** Applied only while the line is active. */
+  /** Applied only while the line is active (on a `hide` span: the dimmed mark). */
   activeCls?: string
   attrs?: Record<string, string>
   widget?: WidgetSpec
