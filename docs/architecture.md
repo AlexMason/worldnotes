@@ -369,11 +369,13 @@ for PDFs (`CSP default-src 'none'` blocks in-browser viewing;
 next / previous cell (`Tab` in the last cell appends a row) and `Enter`
 moves to the same column in the next row (appending one at the end) — the
 table plugin's `keymap` over `plugins/table-ops.ts`. `cm6/table-controls.ts`
-shows +/− buttons only while the caret is in a table (same on touch): "+"
-on each row boundary in the left gutter and on each column boundary above
-the header, "−" for the caret's row and column. Each runs one indexed
-`table-ops` command as a single transaction (one undo step); deleting the
-header row or the last column is refused and that control is disabled.
+shows +/− buttons only while the caret is in a table (same on touch), as
+small overlays on the table's own edges (nothing reserved, no layout
+change): "+" on each row boundary at the left edge and on each column
+boundary of the header's top edge, "−" for the caret's row and column. Each
+runs one indexed `table-ops` command as a single transaction (one undo
+step); deleting the header row or the last column is refused and that
+control is disabled.
 
 `Ctrl+/` + `Escape` are owned by the shortcuts-help overlay UIPlugin
 (document capture + stopPropagation), NOT the keymap — single owner, no

@@ -143,6 +143,10 @@ describe('table controls visibility', () => {
     expect(left('Insert column after column 2')).toBe('80%')
     expect(left('Insert column after column 3')).toBe('100%')
     expect(left('Delete column 1')).toBe('30%')
+    // Only the right-edge "+" keeps its touch area inside the table.
+    expect(controls('.wn-table-ctl-last').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Insert column after column 3',
+    ])
 
     button('Insert column after column 2').click()
     expect(docWithCaret()).toBe(

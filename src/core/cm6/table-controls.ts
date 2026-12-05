@@ -1,11 +1,13 @@
 // ─── Table controls — +/− row/column buttons while the caret is in a table ──
 // A ViewPlugin (no StateField): while the main selection head sits in a table
-// region it emits zero-width button widgets — row "+" on every row boundary
-// and "−" for the caret's row (left gutter), plus ONE column bar at the
-// header line start holding column "+" on every column boundary and "−" for
-// the caret's column (above the header). Clicks run the pure, indexed
-// `table-ops` commands and apply their `TextEdit` as ONE transaction, so the
-// document stays the exact markdown source and undo sees one step.
+// region it emits zero-width button widgets overlaid on the table's own
+// edges — row "+" on every row boundary and "−" for the caret's row (left
+// edge), plus ONE column bar at the header line start holding column "+" on
+// every column boundary and "−" for the caret's column (header top edge).
+// Nothing is reserved for them, so they never move the table. Clicks run the
+// pure, indexed `table-ops` commands and apply their `TextEdit` as ONE
+// transaction, so the document stays the exact markdown source and undo sees
+// one step.
 
 import type { Extension, Range } from '@codemirror/state'
 import { Decoration, ViewPlugin, WidgetType } from '@codemirror/view'
@@ -202,7 +204,8 @@ function rowControls(
  * zero-width bar at the header line start (`headerFrom`). A widget inside a
  * cell mark would split the cell's element in two (doubled boxes and
  * widths), so the bar sits before every cell and CSS places each button at
- * the boundary the cells' percentage widths give, over the content box.
+ * the boundary the cells' percentage widths give, over the content box. The
+ * table's right-edge "+" is `-last` (its touch area extends inwards only).
  */
 function columnControls(
   t: Table,
@@ -219,7 +222,7 @@ function columnControls(
       index: k,
       label: k === 0 ? 'Insert column before column 1' : `Insert column after column ${k}`,
       disabled: false,
-      place: '',
+      place: k === t.widths.length ? 'wn-table-ctl-last' : '',
     },
     left: percent(edge),
   }))
@@ -292,21 +295,21 @@ export function tableControls(plugins: ContentPlugin[]): Extension {
 }
 
 /**
- * Layout for the controls. Table lines keep a permanent left gutter (no
- * shift when controls appear) and a right inset of half a control, so the
- * buttons centred on the first and last column boundaries stay inside the
- * line box (the scroller clips anything past it); the first table line
- * keeps room above for the column controls. Lines carrying controls become
- * the positioning context; the header's column bar spans its content box
- * (between gutter and inset), and each column button's inline `left` is a
- * boundary in percent of that box — the same percentages the cells' widths
- * use.
+ * Layout for the controls: small overlays centred on the table's own edges,
+ * nothing reserved (the table never moves when they appear). The CM6
+ * scroller does not clip (`CM6_CSS`), so a control's outer half lies in the
+ * editor area's padding (`.wn-editor-wrap`), not over cell text. Lines
+ * carrying controls become the positioning context. Row "+" are centred on
+ * the left edge at each row boundary and the caret row's "−" at the middle
+ * of that edge (small enough that a "+", "−", "+" stack touches without
+ * overlapping on a one-line row). The header's column bar spans its content
+ * box (the same box the cells' percentage widths use); column "+" are
+ * centred on each boundary of the header's top edge and the caret column's
+ * "−" on that edge, centred on the column.
  */
 export const TABLE_CONTROLS_CSS = `
-.cm-content .cm-line.wn-table { padding-left: var(--wn-table-gutter, 2.75rem); padding-right: calc(var(--wn-table-ctl-size, 1.125rem) / 2); }
-.cm-content .cm-line.wn-table.wn-region-first { margin-top: var(--wn-table-controls-space, 1.5rem); }
 .cm-line.wn-table-has-controls { position: relative; }
-.wn-table-colbar { position: absolute; top: 0; left: var(--wn-table-gutter, 2.75rem); right: calc(var(--wn-table-ctl-size, 1.125rem) / 2); height: 0; }
+.wn-table-colbar { position: absolute; top: 0; left: 0; right: 0; height: 0; }
 .wn-table-ctl {
   position: absolute;
   z-index: 2;
@@ -314,15 +317,15 @@ export const TABLE_CONTROLS_CSS = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--wn-table-ctl-size, 1.125rem);
-  height: var(--wn-table-ctl-size, 1.125rem);
+  width: var(--wn-table-ctl-size, .875rem);
+  height: var(--wn-table-ctl-size, .875rem);
   margin: 0;
   padding: 0;
   border: 1px solid var(--wn-color-border, #e3ded4);
   border-radius: 50%;
   background: var(--wn-color-surface, #fbfaf7);
   color: var(--wn-color-accent, #1a5fb4);
-  font: 600 .875rem/1 var(--wn-font-ui, system-ui, sans-serif);
+  font: 600 .75rem/1 var(--wn-font-ui, system-ui, sans-serif);
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
@@ -331,10 +334,10 @@ export const TABLE_CONTROLS_CSS = `
 .wn-table-ctl:focus-visible { outline: 2px solid var(--wn-color-focus-ring, #1a5fb4); outline-offset: 1px; }
 .wn-table-ctl[aria-disabled="true"] { opacity: .4; cursor: default; }
 .wn-table-ctl[aria-disabled="true"]:hover { background: var(--wn-color-surface, #fbfaf7); border-color: var(--wn-color-border, #e3ded4); color: var(--wn-color-accent, #1a5fb4); }
-.wn-table-ctl-row-add { left: .25rem; top: 0; transform: translateY(-50%); }
-.wn-table-ctl-row-add.wn-table-ctl-after { top: auto; bottom: 0; transform: translateY(50%); }
-.wn-table-ctl-row-del { left: 1.5rem; top: 50%; transform: translateY(-50%); }
-.wn-table-ctl-col-add, .wn-table-ctl-col-del { bottom: 0; transform: translate(-50%, -.25rem); }
+.wn-table-ctl-row-add { left: 0; top: 0; transform: translate(-50%, -50%); }
+.wn-table-ctl-row-add.wn-table-ctl-after { top: auto; bottom: 0; transform: translate(-50%, 50%); }
+.wn-table-ctl-row-del { left: 0; top: 50%; transform: translate(-50%, -50%); }
+.wn-table-ctl-col-add, .wn-table-ctl-col-del { top: 0; transform: translate(-50%, -50%); }
 @media (pointer: coarse) {
   .wn-table-ctl::after {
     content: '';
@@ -345,5 +348,7 @@ export const TABLE_CONTROLS_CSS = `
     height: var(--wn-touch-target, 44px);
     transform: translate(-50%, -50%);
   }
+  /* Inwards only: past the table's right edge it would widen the scroll area. */
+  .wn-table-ctl-last::after { left: auto; right: 0; transform: translateY(-50%); }
 }
 `

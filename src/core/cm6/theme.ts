@@ -12,6 +12,10 @@ export const CM6_CSS = `
 .wn-cm-host .cm-editor { background: transparent; color: var(--wn-color-fg, #23211d); font-size: var(--wn-font-size-body, 16px); line-height: var(--wn-line-height, 1.65); }
 .wn-cm-host .cm-editor.cm-focused { outline: none; }
 .wn-cm-host .cm-scroller { font-family: var(--wn-font-family, serif); line-height: inherit; }
+/* The editor grows with its content and .wn-editor-wrap scrolls, so the CM6
+   scroller need not clip: overlays on a table's edges (table-controls.ts)
+   may reach into the wrap's padding instead of covering cell text. */
+.wn-cm-host .cm-editor .cm-scroller { overflow: visible; }
 .wn-cm-host .cm-content { padding: 0; caret-color: var(--wn-caret-color, #1a5fb4); }
 .wn-cm-host .cm-line { padding: 0; }
 .wn-cm-host .cm-cursor { border-left-color: var(--wn-caret-color, #1a5fb4); }

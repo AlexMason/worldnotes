@@ -356,20 +356,24 @@ the stable hooks are the `.wn-*` classes:
   inside `.wn-editor-col`), `.wn-editor` (the CM6 content element,
   `.cm-content`), `.cm-line` (one per source line — there are no per-region
   wrapper elements), `.wn-line-active` (lines the selection touches; a
-  whole fence/table when the caret is on any of its lines),
-  `.wn-region-first` / `.wn-region-last` (first/last line of a fence or
-  table), `.wn-placeholder` (inline in the empty first line). Tables:
-  `.wn-table-cell` marks (inline-block, proportional width as an inline
-  style; `.wn-table-cell-empty` spacer for `||` cells),
-  `.wn-table-sep-collapsed` (separator line while the caret is outside the
-  table), `.wn-table-has-controls`, and the +/− buttons `.wn-table-ctl`
-  (`-row-add`, `-row-del`, `-col-add`, `-col-del`, row placement
-  `-after`); column buttons sit in one `.wn-table-colbar` at the start of
-  the header line, positioned at the column boundaries (never inside a
-  cell). Sized by `--wn-table-ctl-size`, `--wn-table-gutter`,
-  `--wn-table-controls-space` (44 px `--wn-touch-target` under
-  `pointer: coarse`); table lines reserve half a control of right padding
-  so edge buttons stay inside the scroller.
+  whole fence when the caret is on any of its lines, but only the caret's
+  own row of a table), `.wn-region-first` / `.wn-region-last` (first/last
+  line of a fence or table), `.wn-placeholder` (inline in the empty first
+  line). Tables: `.wn-table-cell` marks (inline-block, proportional width as
+  an inline style; `.wn-table-cell-empty` spacer for `||` cells) drawn as
+  one shared grid (cells' right + bottom borders, the row line's left
+  border, the header line's top border, all `--wn-color-table-border`),
+  `.wn-table-pipe` (the caret row's pipes: zero-width, dimmed as
+  `.wn-punct`; other rows hide them), `.wn-table-sep-collapsed` (separator
+  line while the caret is not on it: zero height, no rule),
+  `.wn-table-has-controls`, and the +/− buttons `.wn-table-ctl` (`-row-add`,
+  `-row-del`, `-col-add`, `-col-del`, row placement `-after`, right-edge
+  column `-last`); column buttons sit in one `.wn-table-colbar` at the
+  start of the header line, positioned at the column boundaries (never
+  inside a cell). The buttons overlay the table's edges — nothing is
+  reserved for them and the table does not move when they appear. Sized by
+  `--wn-table-ctl-size` (44 px `--wn-touch-target` hit area under
+  `pointer: coarse`).
 - **Editor chrome:** `.wn-root`, `.wn-toolbar`, `.wn-toolbar-group`,
   `.wn-toolbar-btn` (`--bold|italic|underline|list|table|link|image`), `.wn-link-field`
   (a `form`), `.wn-link-field-input`, `.wn-link-field-btn`
@@ -441,9 +445,11 @@ the selection does not touch, the rendered form shows — grammar
 punctuation, image source and table pipes are hidden, bullets and images
 are stand-in widgets, and the table separator line collapses to zero height
 (`wn-table-sep-collapsed`). On an active line (`wn-line-active`; for a
-fence or table, ANY of its lines activates them all) the source shows,
-punctuation dimmed as `wn-punct`. Either way the document is the exact
-markdown: CSS never changes what users select or copy.
+fence, ANY of its lines activates them all; a table activates only the
+caret's row) the source shows, punctuation dimmed as `wn-punct`. Table pipes
+stay zero-width in both states, so entering a table never moves its cells.
+Either way the document is the exact markdown: CSS never changes what users
+select or copy.
 
 **Table widths.** Editor table columns are proportional (longest cell per
 column, 8 % floor, inline `width` on each `wn-table-cell`); reader tables
