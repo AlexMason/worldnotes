@@ -2,18 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { imagePlugin } from '../plugins/image'
 import { scanInline } from '../tokenizer'
 import { defaultPlugins } from '../plugins/defaults'
-import type { Token, EditorContext } from '../types'
+import type { DecorateContext, Token } from '../types'
 
-function createContext(): EditorContext {
-  return {
-    navigate: () => undefined,
-    getTrail: () => [],
-    getCurrentPage: () => 'home',
-    getWorld: () => ({}),
-    getPageText: () => '',
-    setPageText: () => undefined,
-  }
-}
+const decorateCtx: DecorateContext = { decorateInline: () => [] }
 
 function token(src: string): Token {
   const m = src.match(imagePlugin.tokens[0].pattern)!
@@ -48,32 +39,24 @@ describe('imagePlugin tokenization', () => {
   })
 })
 
-describe('imagePlugin DOM rendering', () => {
-  it('renders punct-fidelity tree with a real <img>', () => {
-    const el = imagePlugin.render(token('![alt](/a.png)'), createContext()) as HTMLElement
-    expect(el.className).toBe('wn-image')
-    // NO data-raw: DOM text must equal the source exactly (caret math)
-    expect(el.dataset.raw).toBeUndefined()
-    expect(el.textContent).toBe('![alt](/a.png)')
-    const img = el.querySelector('img')!
-    expect(img.getAttribute('src')).toBe('/a.png')
-    expect(img.getAttribute('alt')).toBe('alt')
-    expect(img.getAttribute('loading')).toBe('lazy')
-    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer')
+describe('imagePlugin decorate (editor)', () => {
+  it('hides the source and shows the picture as an image widget', () => {
+    expect(imagePlugin.decorate!(token('![alt](/a.png)'), decorateCtx)).toEqual([
+      { kind: 'hide', from: 0, to: 14 },
+      { kind: 'widget', from: 14, to: 14, widget: { type: 'image', src: '/a.png', alt: 'alt' } },
+    ])
   })
 
-  it('unsafe src degrades to a literal text node', () => {
+  it('unsafe src stays literal source (no spans)', () => {
     const raw = '![a](javascript:alert1)' // no ')' inside — token captures whole
-    const node = imagePlugin.render(token(raw), createContext())
-    expect(node.nodeType).toBe(Node.TEXT_NODE)
-    expect(node.textContent).toBe(raw)
+    expect(imagePlugin.decorate!(token(raw), decorateCtx)).toEqual([])
   })
 })
 
 describe('imagePlugin static rendering', () => {
   const ctx = { renderInline: (t: string) => t }
 
-  it('emits the same tree as the DOM path', () => {
+  it('emits punct spans followed by a real <img>', () => {
     const html = imagePlugin.renderToHTML!(token('![alt](/a.png)'), ctx)
     expect(html).toContain('<img class="wn-image-img" src="/a.png" alt="alt"')
     expect(html).toContain('<span class="wn-punct">![</span>')

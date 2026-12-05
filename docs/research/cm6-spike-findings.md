@@ -1,5 +1,10 @@
 # CM6 spike findings (GH-4 / issue #5)
 
+> **Superseded by #29.** CodeMirror 6 is now the only editor
+> (`docs/plans/20261204-29-cm6-only-editor.md`); the contenteditable editor
+> and the spike modules named below are gone. This document is kept as
+> history.
+
 Branch `feature/cm6-spike`. Deliverable from the issue: one page edited in a
 CodeMirror 6 `EditorView`, live-preview hiding driven by the existing
 tokenizer + `BlockDef` grammar, plus a known-issues list. This document is

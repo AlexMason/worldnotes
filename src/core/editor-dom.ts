@@ -10,6 +10,8 @@
 // ─── Default styles ───────────────────────────────────────────────────────────
 
 import { EDITOR_TOKENS_CSS, EDITOR_CONTENT_CSS, SITE_BANDS_CSS } from './styles'
+import { CM6_CSS } from './cm6/theme'
+import { TABLE_CONTROLS_CSS } from './cm6/table-controls'
 
 // Editor chrome: root layout, header, toolbar, panels, breadcrumbs, editor
 // column, overlay, toasts, keyframes, mobile rules. Reader pages must NOT
@@ -18,6 +20,10 @@ import { EDITOR_TOKENS_CSS, EDITOR_CONTENT_CSS, SITE_BANDS_CSS } from './styles'
 // live in `styles.ts` and are shared with the reader.
 const EDITOR_CHROME_CSS = `
 * { box-sizing: border-box; }
+
+/* Native UI (scrollbars, form controls) follows the light/dark palette, as on
+   the reader (layout.ts). */
+:root { color-scheme: light dark; }
 
 .wn-root {
   display: flex;
@@ -295,27 +301,24 @@ const EDITOR_CHROME_CSS = `
   position: relative;
 }
 
+/* The CM6 content element (cm6/view.ts gives it this class). Line wrapping
+   and whitespace come from CM6 (EditorView.lineWrapping). */
 .wn-editor {
   outline: none;
   min-height: 100%;
   font: var(--wn-font-size-body, 16px)/var(--wn-line-height, 1.65) var(--wn-font-family, serif);
   color: var(--wn-color-fg, #23211d);
-  white-space: pre-wrap;
-  word-break: break-word;
   caret-color: var(--wn-caret-color, #1a5fb4);
 }
 
+/* CM6 placeholder text, inline in the empty document's first line. */
 .wn-placeholder {
-  position: absolute;
-  top: 0;
-  left: 0;
-  font: var(--wn-font-size-body, 16px)/var(--wn-line-height, 1.65) var(--wn-font-family, serif);
   color: var(--wn-color-placeholder, var(--wn-color-fg-muted, #6f6a61));
   pointer-events: none;
   user-select: none;
 }
 
-/* Remote cursor overlay */
+/* UI overlay slot (wn-overlay) */
 .wn-overlay {
   position: absolute;
   top: 0;
@@ -375,24 +378,6 @@ const EDITOR_CHROME_CSS = `
   padding: 1px 6px;
 }
 .wn-shortcuts-action { color: var(--wn-color-shortcuts-fg, var(--wn-color-fg, #23211d)); }
-.wn-remote-cursor { position: absolute; pointer-events: none; white-space: nowrap; }
-.wn-remote-cursor-caret {
-  width: 2px;
-  height: 1.2em;
-  display: inline-block;
-  vertical-align: text-bottom;
-  margin-right: 2px;
-}
-.wn-remote-cursor-label {
-  font-size: 10px;
-  color: var(--wn-color-cursor-label-fg, #fff);
-  padding: 1px 4px;
-  border-radius: 3px;
-  position: absolute;
-  top: -14px;
-  left: 0;
-  white-space: nowrap;
-}
 
 /* Toast notifications */
 .wn-toast-container {
@@ -530,7 +515,15 @@ function el(tag: string, cls: string): HTMLElement {
  *   cascade at equal specificity while the defaults stay intact. `''` removes
  *   a previously injected theme; `undefined` leaves the current one alone.
  */
-const DEFAULT_CSS = EDITOR_TOKENS_CSS + EDITOR_CHROME_CSS + EDITOR_CONTENT_CSS + SITE_BANDS_CSS
+// CM6 layout joins the base sheet so the admin theme sheet (inserted after it)
+// always wins the cascade.
+const DEFAULT_CSS =
+  EDITOR_TOKENS_CSS +
+  EDITOR_CHROME_CSS +
+  EDITOR_CONTENT_CSS +
+  SITE_BANDS_CSS +
+  CM6_CSS +
+  TABLE_CONTROLS_CSS
 
 function injectStyles(theme?: string, themeAppend?: string): void {
   const STYLE_ID = 'worldnotes-styles'
@@ -573,8 +566,8 @@ export interface EditorDOM {
   actions: HTMLElement
   toolbar: HTMLElement
   editorWrap: HTMLElement
-  editorDiv: HTMLDivElement
-  placeholder: HTMLElement
+  /** Parent of the CM6 view (`.wn-cm-host`, inside the content column). */
+  cmHost: HTMLElement
   overlay: HTMLElement
   body: HTMLElement
   footer: HTMLElement
@@ -582,10 +575,6 @@ export interface EditorDOM {
   rightSidepanel: HTMLElement
 }
 
-/**
- * Build the complete editor DOM inside `container`, inject default CSS into the
- * document head, and return typed references to each element.
- */
 /**
  * Insert the admin-authored site header/footer bands into the editor's
  * scrollable wrapper (`editorWrap.prepend/appendChild`), mirroring the
@@ -611,6 +600,10 @@ export function insertSiteBands(
   }
 }
 
+/**
+ * Build the complete editor shell inside `container`, inject default CSS into
+ * the document head, and return typed references to each element.
+ */
 export function createEditorDOM(
   container: HTMLElement,
   theme?: string,
@@ -637,23 +630,17 @@ export function createEditorDOM(
   const leftSidepanel = el('div', 'wn-left-sidepanel')
   const editorWrap = el('div', 'wn-editor-wrap')
   const editorCol = el('div', 'wn-editor-col')
-  const editorDiv = el('div', 'wn-editor') as HTMLDivElement
-  const placeholder = el('div', 'wn-placeholder')
+  const cmHost = el('div', 'wn-cm-host')
   const overlay = el('div', 'wn-overlay')
   const rightSidepanel = el('div', 'wn-right-sidepanel')
   const footer = el('div', 'wn-footer')
-
-  placeholder.textContent = 'Start writing… use [[page name]] to link deeper'
-  editorDiv.contentEditable = 'true'
-  editorDiv.spellcheck = false
 
   header.appendChild(breadcrumb)
   nav.appendChild(menu)
   nav.appendChild(actions)
   header.appendChild(nav)
 
-  editorCol.appendChild(placeholder)
-  editorCol.appendChild(editorDiv)
+  editorCol.appendChild(cmHost)
   editorCol.appendChild(overlay)
   editorWrap.appendChild(editorCol)
 
@@ -675,8 +662,7 @@ export function createEditorDOM(
     actions,
     toolbar,
     editorWrap,
-    editorDiv,
-    placeholder,
+    cmHost,
     overlay,
     body,
     footer,

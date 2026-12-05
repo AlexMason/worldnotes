@@ -384,9 +384,6 @@ describe('renderLineToHTML', () => {
       version: '1.0.0',
       kind: 'content' as const,
       tokens: [{ type: 'nohtml', pattern: /test/ }],
-      render(_token: Token): HTMLElement {
-        return document.createElement('span')
-      },
     }
     const tokens: Token[] = [{ type: 'nohtml', raw: 'test', groups: ['test'] }]
     const ctx: StaticRenderContext = {
@@ -404,9 +401,6 @@ describe('renderInlineHTML: no renderToHTML fallback', () => {
       version: '1.0.0',
       kind: 'content' as const,
       tokens: [{ type: 'test', pattern: /test/ }],
-      render(_token: Token): HTMLElement {
-        return document.createElement('span')
-      },
     }
     const html = renderInlineHTML('test', [plugin])
     expect(html).toBe('test')
@@ -423,9 +417,6 @@ describe('renderInlineHTML: recursive renderInline context', () => {
       renderToHTML(token: Token, context: StaticRenderContext): string {
         const inner = context.renderInline(token.groups[0] ?? '')
         return `<span class="outer">${inner}</span>`
-      },
-      render(_token: Token): HTMLElement {
-        return document.createElement('span')
       },
     }
 

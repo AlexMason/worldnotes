@@ -73,6 +73,16 @@ export interface BlockHelpers {
  * @property wrapperClass  - Class for the generic wrapper div
  * @property lineClass     - Optional per-line class (fence vs content, header
  *                           vs separator vs body row)
+ * @property inactiveLineClass - Optional editor-only per-line class applied
+ *                           while the line is collapsed (table separator
+ *                           zero-height); the reader never uses it
+ * @property activation    - Editor-only: which lines expand to source when
+ *                           the selection touches a region line. 'block'
+ *                           (default) expands every line of the region (a
+ *                           fence reads as one unit); 'line' expands only the
+ *                           touched lines (table rows: entering a table never
+ *                           re-lays out the rows the caret is not on). The
+ *                           reader never uses it
  */
 export interface BlockDef {
   type: string
@@ -86,6 +96,8 @@ export interface BlockDef {
   lineTokenType?: string
   wrapperClass: string
   lineClass?(index: number, state?: unknown): string | undefined
+  inactiveLineClass?(index: number, state?: unknown): string | undefined
+  activation?: 'block' | 'line'
 }
 
 /**
@@ -223,35 +235,6 @@ export interface LinkContext {
   linkBase?: string | null
 }
 
-// ─── Editor Context ───────────────────────────────────────────────────────────
-
-/**
- * Runtime context passed to plugins at render time and on navigation events.
- * Gives plugins read/write access to the editor's navigation and world state.
- *
- * @method navigate       - Push a new page onto the trail and navigate to it
- * @method getTrail       - Return the current breadcrumb trail (flat path segments)
- * @method getCurrentPage - Return the full current page name
- * @method getWorld       - Return a snapshot of all in-memory page content
- * @method getPageText    - Return raw Markdown for a page ('' if unknown)
- * @method setPageText    - Replace a page's whole content (undo-recorded)
- */
-export interface EditorContext extends LinkContext {
-  navigate(page: string): void
-  getTrail(): string[]
-  getCurrentPage(): string
-  getWorld(): Record<string, string>
-  getPageText(page: string): string
-  setPageText(page: string, content: string): void
-  /**
-   * Render inline markdown text (tokenize + render through inline plugins).
-   * Optional — plugins that need to render inline content within line-level
-   * tokens (headings, blockquotes) should guard with optional chaining.
-   * Falls back to plain textContent when not provided.
-   */
-  renderInline?(text: string): DocumentFragment
-}
-
 /**
  * Minimal context for DOM-free static HTML rendering.
  *
@@ -259,6 +242,77 @@ export interface EditorContext extends LinkContext {
  */
 export interface StaticRenderContext extends LinkContext {
   renderInline(text: string): string
+}
+
+// ─── Decorations (editor live preview, DOM-free) ─────────────────────────────
+
+/**
+ * - `line`    — class on the whole line (zero width; the walker anchors it at
+ *               the line start).
+ * - `mark`    — class/attrs on a source range, always visible.
+ * - `hide`    — grammar punctuation: removed while the line is collapsed,
+ *               dimmed (`wn-punct`, plus `activeCls`) while the line is active.
+ * - `replace` — like `hide`, but the collapsed state shows `widget`.
+ * - `widget`  — zero-width widget at `from` (`widget` required).
+ */
+export type SpanKind = 'line' | 'mark' | 'hide' | 'replace' | 'widget'
+
+export type WidgetSpec =
+  | { type: 'text'; text: string; cls: string }
+  | { type: 'image'; src: string; alt: string }
+  | { type: 'cell-spacer'; width: string }
+
+/** One decoration decision for a source range of a token. */
+export interface DecorationSpan {
+  kind: SpanKind
+  /** Relative to the token start (the walker makes it absolute). */
+  from: number
+  to: number
+  cls?: string
+  /** Applied only while the line is collapsed. */
+  inactiveCls?: string
+  /** Applied only while the line is active (on a `hide` span: the dimmed mark). */
+  activeCls?: string
+  attrs?: Record<string, string>
+  widget?: WidgetSpec
+}
+
+/** Context every plugin `decorate` receives. */
+export interface DecorateContext extends LinkContext {
+  /** Spans for inline content starting at `at` within the current token. */
+  decorateInline(text: string, at: number): DecorationSpan[]
+}
+
+// ─── Pure key commands ─────────────────────────────────────────────────────────
+
+/** Selection as source offsets (CM6 semantics: anchor stays, head moves). */
+export interface TextSelection {
+  anchor: number
+  head: number
+}
+
+/** Replace `[from, to)` of the source with `insert`, then select `selection`. */
+export interface TextEdit {
+  from: number
+  to: number
+  insert: string
+  selection: TextSelection
+}
+
+/**
+ * A DOM- and CM6-free editing command over the page source. Returns null when
+ * it does not apply (the next binding / default handling runs).
+ */
+export type TextCommand = (
+  text: string,
+  sel: TextSelection,
+  ctx: { plugins: ContentPlugin[] },
+) => TextEdit | null
+
+/** A plugin key binding; `key` uses CM6 key names, e.g. 'Enter', 'Shift-Tab'. */
+export interface PluginKeyBinding {
+  key: string
+  run: TextCommand
 }
 
 /**
@@ -292,14 +346,15 @@ export interface PluginLifecycle {
 // ─── Content Plugin ───────────────────────────────────────────────────────────
 
 /**
- * A content plugin tokenizes and renders inline or line-level text patterns.
+ * A content plugin tokenizes inline or line-level text patterns and decides,
+ * per token, how the reader renders it and how the editor decorates it.
  *
- * @property kind       - Discriminant: 'content'
- * @property version    - Semver version string (validated at registration)
- * @property tokens     - TokenDef[] this plugin introduces
- * @property render     - Converts a matched Token into a DOM node
- * @property onNavigate - Optional: called when a token element is interacted with
- * @property onUpdate   - Optional: called after each render cycle (content-specific)
+ * @property kind         - Discriminant: 'content'
+ * @property version      - Semver version string (validated at registration)
+ * @property tokens       - TokenDef[] this plugin introduces
+ * @property decorate     - Optional: editor live-preview spans for a token
+ * @property keymap       - Optional: pure key commands
+ * @property renderToHTML - Optional: reader HTML for a token
  */
 export interface ContentPlugin extends PluginLifecycle {
   name: string
@@ -308,25 +363,14 @@ export interface ContentPlugin extends PluginLifecycle {
   tokens: TokenDef[]
   /** Optional multi-line block detectors (see BlockDef). */
   blocks?: BlockDef[]
-  render(token: Token, context: EditorContext): HTMLElement | Text
-  onNavigate?(token: Token, context: EditorContext): boolean | void
-  onUpdate?(): void
   /**
-   * Optional: intercept keyboard events before default handling.
-   * Called for each content plugin (in registration order) on keydown.
-   * Return { cursorOffset: number } to signal the event was consumed and
-   * provide the new cursor position after the operation.
-   * Return false/void to let the next plugin or default handler run.
-   *
-   * IMPORTANT: The plugin must persist changes via `context.setPageText()`
-   * (whole-document replacement, undo-recorded). DOM changes alone will not
-   * persist since there is no extractContentText pass after plugin keydown
-   * handling.
-   *
-   * @param event   - The raw KeyboardEvent
-   * @param context - EditorContext for document access
+   * Optional: DOM-free editor decorations for a token (offsets relative to
+   * the token start). The ONE editor decision site per token — reuse the same
+   * helpers `renderToHTML` uses (href/src safety, link class).
    */
-  onKeydown?(event: KeyboardEvent, context: EditorContext): { cursorOffset: number } | false | void
+  decorate?(token: Token, context: DecorateContext): DecorationSpan[]
+  /** Optional: pure key commands (adapted by the editor surface). */
+  keymap?: PluginKeyBinding[]
   /**
    * Optional: render a token as an HTML string for DOM-free static rendering.
    * When provided, this enables the `renderDocumentToHTML` pipeline.
@@ -548,23 +592,6 @@ export interface EditorInstance {
   canUndo(): boolean
   /** Returns true if there is at least one redoable state */
   canRedo(): boolean
-  /**
-   * Insert plain text at the current cursor position, replacing any selection.
-   * Dispatches an 'input' event so the render pipeline and history tracking fire.
-   *
-   * @param text - Plain text to insert at the caret position
-   */
-  insertText(text: string): void
-  /**
-   * Delete one character after the cursor, or delete the current selection
-   * if one exists. Behaves like the Delete key. Dispatches 'input' event.
-   */
-  deleteForward(): void
-  /**
-   * Delete one character before the cursor, or delete the current selection
-   * if one exists. Behaves like the Backspace key. Dispatches 'input' event.
-   */
-  deleteBackward(): void
   /**
    * Get the current selection range as raw-text offsets and selected text.
    * Offsets are in the same coordinate space as getContent().

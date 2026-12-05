@@ -86,8 +86,8 @@ export function buildDocument(text: string, plugins: ContentPlugin[]): DocModel 
     } else {
       const parsed = region.def.parseLine ? region.def.parseLine(i, region.state) : []
       // Fidelity contract (pinned by document/table tests): token raws must
-      // rebuild the source line byte-exact. A parseLine that drops source
-      // characters would silently corrupt extractContentText round-tripping.
+      // rebuild the source line byte-exact, or decoration offsets would no
+      // longer address the source the editor holds.
       if (!parsed.length || joinRaws(parsed) !== sourceLines[i]) {
         // Fail safe, never fail lost: degrade the line to verbatim text.
         lines.push(verbatimTokens(sourceLines[i]))
@@ -98,6 +98,21 @@ export function buildDocument(text: string, plugins: ContentPlugin[]): DocModel 
   }
 
   return { lines, blocks }
+}
+
+let last: { text: string; plugins: ContentPlugin[]; doc: DocModel } | null = null
+
+/**
+ * `buildDocument` memoised on the last (document string, plugin list) pair:
+ * the decoration walker, plugin key commands and the table controls share
+ * ONE block pass per document version instead of evicting each other's
+ * caches. The model is shared — callers must not mutate it.
+ */
+export function cachedDocument(text: string, plugins: ContentPlugin[]): DocModel {
+  if (last?.text !== text || last.plugins !== plugins) {
+    last = { text, plugins, doc: buildDocument(text, plugins) }
+  }
+  return last.doc
 }
 
 function verbatimTokens(line: string): Token[] {

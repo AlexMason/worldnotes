@@ -1,14 +1,13 @@
 // ─── Pipe tables ─────────────────────────────────────────────────────────────
-// Detection (match), cell parsing (parseLine fidelity), and both render
-// paths — including the false-positive guards the reviewers demanded (B2/M9):
-// bullets, headings, hr, and prose+`---` must NEVER be eaten by the block
-// pass.
+// Detection (match), cell parsing (parseLine fidelity), and the reader
+// render — including the false-positive guards the reviewers demanded
+// (B2/M9): bullets, headings, hr, and prose+`---` must NEVER be eaten by the
+// block pass. Editor decorations are covered in decorate.test.ts.
 
 import { describe, it, expect } from 'vitest'
 import { buildDocument } from '../document'
 import { renderDocModelToHTML } from '../static-renderer'
 import { defaultPlugins } from '../plugins/defaults'
-import type { EditorContext } from '../types'
 
 const plugins = defaultPlugins
 
@@ -142,25 +141,5 @@ describe('table static rendering', () => {
     const body = d.lines[2]!
     expect(body[0]!.raw).toBe('| 1 |')
     expect(out).toContain('wn-align-left') // header alignment still on col 0
-  })
-})
-
-describe('table DOM/static parity (same tree, one implementation each)', () => {
-  it('renderLines innerHTML equals the static string', async () => {
-    const { renderLines } = await import('../line-renderer')
-    const { renderInlineContent } = await import('../renderer')
-    const text = '| a | b |\n|:--|--:|\n| **x** | 2 |\n| 3 | 4 |'
-    const ctx: EditorContext = {
-      navigate: () => undefined,
-      getTrail: () => [],
-      getCurrentPage: () => 'p',
-      getWorld: () => ({ p: text }),
-      getPageText: () => text,
-      setPageText: () => undefined,
-    }
-    ctx.renderInline = (t: string) => renderInlineContent(t, plugins, ctx)
-    const root = document.createElement('div')
-    renderLines(text, plugins, ctx, root)
-    expect(root.innerHTML).toBe(renderDocModelToHTML(doc(text), plugins))
   })
 })

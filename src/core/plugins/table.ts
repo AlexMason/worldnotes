@@ -4,15 +4,14 @@
 // tables is structural, not "two hand-written implementations that happen to
 // match" (plan M2/B1).
 //
-// Rendering: each claimed row becomes a single 'table-row' token; its render
-// pair emits pipe punct spans + per-cell spans. Text fidelity holds — split
-// on '|' and rejoined with '|' is the exact source line, and cell content
-// goes through renderInline (the punct convention keeps every character).
+// Rendering: each claimed row becomes a single 'table-row' token. The reader
+// (`renderToHTML`) emits pipe punct spans + per-cell spans, split on '|' so
+// the text is the exact source line; the editor (`decorate`) marks each cell
+// and keeps pipes zero-width (hidden, faint on the caret's row). Both read
+// the same `rowSegments`.
 //
-// Layout is FLEX, not display:table, deliberately (docs/architecture.md):
-// expanded rows (raw text) and collapsed rows (cells) both degrade
-// gracefully to block flow; anonymous-table-cell jumps are impossible.
-// Pipes are hidden by CSS only — the text nodes stay for caret math.
+// Reader layout is FLEX, not display:table, deliberately
+// (docs/architecture.md); the editor gives cells proportional widths.
 //
 // Detection safety (review B2/M9): the central isPlainLine gate keeps a
 // region from STARTING on heading/hr/quote/list lines; the separator must
@@ -23,12 +22,15 @@
 import type {
   ContentPlugin,
   Token,
-  EditorContext,
   StaticRenderContext,
+  DecorateContext,
+  DecorationSpan,
   BlockDef,
   BlockHelpers,
+  BlockRegion,
 } from '../types'
 import { escapeHTML } from '../escape'
+import { nextCell, nextRowSameColumn, prevCell } from './table-ops'
 
 type Align = 'left' | 'center' | 'right' | null
 
@@ -39,16 +41,16 @@ interface TableState {
   /** Absolute index of the header line (= region start). */
   headIndex: number
   alignments: Align[]
+  /** Editor column widths (`"<n>%"` per column, see columnWidths). */
+  widths: string[]
 }
 
 interface RowMeta {
   alignments: Align[]
-  /** Original segment index where column 0 lives (1 when a leading outer pipe). */
-  cellStart: number
-  /** True when the row ended in a pipe (trailing outer segment). */
-  outerEnd: boolean
   /** Column count of the table (alignment lookup bound). */
   columns: number
+  /** Editor column widths, shared by every row of the table. */
+  widths: string[]
 }
 
 const SEP_CELL = /^:?-{1,}:?$/
@@ -56,6 +58,56 @@ const ALIGN_CLASS: Record<Exclude<Align, null>, string> = {
   left: 'wn-align-left',
   center: 'wn-align-center',
   right: 'wn-align-right',
+}
+
+/** Narrowest editor column, in percent of the row. */
+const MIN_COLUMN_PERCENT = 8
+
+/**
+ * Editor-only proportional column widths: each column's share is its longest
+ * trimmed cell source (header + body, never the separator). Columns whose
+ * share would fall under MIN_COLUMN_PERCENT are pinned there and the rest
+ * renormalised over what remains, so the row sums to 100% and no column is
+ * narrower than the floor (unless there are too many columns to honour it,
+ * then all are equal).
+ */
+function columnWidths(
+  lines: string[],
+  start: number,
+  end: number,
+  sepIndex: number,
+  columns: number,
+): string[] {
+  const longest = new Array<number>(columns).fill(1)
+  for (let i = start; i <= end; i++) {
+    if (i === sepIndex) continue
+    const { cells } = splitRow(lines[i])
+    for (let c = 0; c < columns && c < cells.length; c++) {
+      longest[c] = Math.max(longest[c]!, cells[c]!.trim().length)
+    }
+  }
+  const pinned = new Set<number>()
+  if (columns * MIN_COLUMN_PERCENT >= 100) longest.forEach((_, c) => pinned.add(c))
+  for (let changed = true; changed; ) {
+    changed = false
+    const free = 100 - pinned.size * MIN_COLUMN_PERCENT
+    const total = longest.reduce((sum, n, c) => (pinned.has(c) ? sum : sum + n), 0)
+    longest.forEach((n, c) => {
+      if (!pinned.has(c) && (n / total) * free < MIN_COLUMN_PERCENT) {
+        pinned.add(c)
+        changed = true
+      }
+    })
+  }
+  const free = 100 - pinned.size * MIN_COLUMN_PERCENT
+  const total = longest.reduce((sum, n, c) => (pinned.has(c) ? sum : sum + n), 0)
+  const share = (n: number, c: number): number =>
+    pinned.size === columns
+      ? 100 / columns
+      : pinned.has(c)
+        ? MIN_COLUMN_PERCENT
+        : (n / total) * free
+  return longest.map((n, c) => `${Number(share(n, c).toFixed(2))}%`)
 }
 
 /** '|' positions for alignment/colons only — cells keep surrounding spaces. */
@@ -69,20 +121,40 @@ function parseAlign(cell: string): Align {
   return null
 }
 
-/** One optional leading + trailing pipe stripped (GFM outer-pipe rule). */
-function stripOuter(line: string): { segs: string[]; cellStart: number; outerEnd: boolean } {
-  const segs = line.split('|')
-  let cellStart = 0
-  let outerEnd = false
-  if (segs.length > 1 && segs[0]!.trim() === '') {
-    segs.shift()
-    cellStart = 1
+/** A pipe-table row split on '|' under the GFM outer-pipe rule. */
+export interface RowSplit {
+  /** Cell texts, outer segments excluded. */
+  cells: string[]
+  /** Line offset of each cell's first character. */
+  offsets: number[]
+  /** Leading outer segment (before the first pipe), null without one. */
+  lead: string | null
+  /** Trailing outer segment (after the last pipe), null without one. */
+  trail: string | null
+}
+
+/**
+ * THE row splitter: one optional leading + trailing whitespace-only segment
+ * is an outer pipe edge, the rest are cells. Block detection, rendering,
+ * table ops and the editor's table controls all read rows through it, so
+ * they can never disagree on where a cell starts.
+ */
+export function splitRow(line: string): RowSplit {
+  const cells = line.split('|')
+  const lead = cells.length > 1 && cells[0]!.trim() === '' ? cells.shift()! : null
+  const trail = cells.length > 1 && cells[cells.length - 1]!.trim() === '' ? cells.pop()! : null
+  const offsets: number[] = []
+  let at = lead === null ? 0 : lead.length + 1
+  for (const cell of cells) {
+    offsets.push(at)
+    at += cell.length + 1
   }
-  if (segs.length > 1 && segs[segs.length - 1]!.trim() === '') {
-    segs.pop()
-    outerEnd = true
-  }
-  return { segs, cellStart, outerEnd }
+  return { cells, offsets, lead, trail }
+}
+
+/** Editor column widths (`"<n>%"` per column) of a table block region. */
+export function tableWidths(region: BlockRegion): string[] {
+  return (region.state as TableState).widths
 }
 
 const tableDef: BlockDef = {
@@ -94,12 +166,12 @@ const tableDef: BlockDef = {
     const sep = lines[start + 1]
     if (sep === undefined || !header.includes('|') || !sep.includes('|')) return null
 
-    const h = stripOuter(header)
-    const s = stripOuter(sep)
-    if (s.segs.length < 1 || h.segs.length !== s.segs.length) return null
+    const h = splitRow(header)
+    const s = splitRow(sep)
+    if (h.cells.length !== s.cells.length) return null
 
     const alignments: Align[] = []
-    for (const cell of s.segs) {
+    for (const cell of s.cells) {
       if (!SEP_CELL.test(cell.trim())) return null
       alignments.push(parseAlign(cell))
     }
@@ -117,6 +189,7 @@ const tableDef: BlockDef = {
       headIndex: start,
       sepIndex: start + 1,
       alignments,
+      widths: columnWidths(lines, start, end, start + 1, alignments.length),
     }
     return { endLine: end, state }
   },
@@ -130,12 +203,10 @@ const tableDef: BlockDef = {
   parseLine(index: number, state?: unknown): Token[] {
     const s = state as TableState
     const line = s.lines[index]
-    const { cellStart, outerEnd } = stripOuter(line)
     const meta: RowMeta = {
       alignments: s.alignments,
-      cellStart,
-      outerEnd,
       columns: s.alignments.length,
+      widths: s.widths,
     }
     return [{ type: 'table-row', raw: line, groups: [line], meta }]
   },
@@ -148,31 +219,48 @@ const tableDef: BlockDef = {
     if (index === s.headIndex) return 'wn-table-row wn-table-head'
     return 'wn-table-row'
   },
+
+  // Editor only: the separator collapses to zero height unless the caret is
+  // on it, where its dashes read as dimmed text.
+  inactiveLineClass(index: number, state?: unknown): string | undefined {
+    const s = state as TableState
+    return index === s.sepIndex ? 'wn-table-sep-collapsed' : undefined
+  },
+
+  // Editor only: just the caret's row shows its markup, so entering a table
+  // never re-lays out the other rows (cells stay where the click landed).
+  activation: 'line',
+}
+
+interface RowSegment {
+  text: string
+  /** Offset of the segment within the row (pipes sit at `from - 1`). */
+  from: number
+  /** Outer segment of a leading/trailing pipe (wn-table-edge). */
+  outer: boolean
+  col: number
+  /** Cell class list (`wn-table-cell` + alignment). */
+  cls: string
 }
 
 /**
- * Row reconstruction is `segs.join('|')` BY CONSTRUCTION: every original
- * segment is emitted (outer empty segments as plain wn-table-edge spans —
- * borderless, invisible), each pair separated by a wn-punct pipe span, and
- * cell content goes through renderInline (punct convention preserves every
- * character). split-then-join is the identity, so DOM text == source line
- * for ANY row, ragged included.
+ * The row's segments — outer edges and cells in source order, so joining
+ * their texts with '|' is the source line BY CONSTRUCTION, ragged rows
+ * included. One cell/edge/alignment decision site for the reader
+ * (`renderToHTML`: edges as invisible wn-table-edge spans, pipes as
+ * wn-punct) and the editor (`decorate`).
  */
-function rowParts(
-  raw: string,
-  meta: RowMeta,
-  makePunct: () => string,
-  makeCell: (seg: string, col: number) => string,
-): string[] {
-  const segs = raw.split('|')
-  const last = segs.length - 1
-  const out: string[] = []
-  segs.forEach((seg, i) => {
-    if (i > 0) out.push(makePunct())
-    const isOuter = (i === 0 && meta.cellStart === 1) || (i === last && meta.outerEnd && last > 0)
-    const col = i - meta.cellStart
-    out.push(isOuter ? `<span class="wn-table-edge">${escapeHTML(seg)}</span>` : makeCell(seg, col))
+function rowSegments(raw: string, meta: RowMeta): RowSegment[] {
+  const { cells, offsets, lead, trail } = splitRow(raw)
+  const out: RowSegment[] = []
+  if (lead !== null) out.push({ text: lead, from: 0, outer: true, col: -1, cls: '' })
+  cells.forEach((text, col) => {
+    const align = col < meta.columns ? (meta.alignments[col] ?? null) : null
+    out.push({ text, from: offsets[col]!, outer: false, col, cls: alignClasses(align) })
   })
+  if (trail !== null) {
+    out.push({ text: trail, from: raw.length - trail.length, outer: true, col: -1, cls: '' })
+  }
   return out
 }
 
@@ -187,56 +275,61 @@ export const tablePlugin: ContentPlugin = {
   tokens: [],
   blocks: [tableDef],
 
-  /**
-   * DOM mirror of rowParts(): segs.join('|') reconstruction — every segment
-   * emitted, pipes as wn-punct spans between them, outer empty segments as
-   * borderless wn-table-edge spans, cells inline-rendered.
-   */
-  render(token: Token, context: EditorContext): HTMLElement {
-    const meta = token.meta as RowMeta
-    const row = document.createElement('span')
-    row.className = 'wn-table-cells' // display: contents — see styles.ts
-    const span = (cls: string): HTMLElement => {
-      const s = document.createElement('span')
-      s.className = cls
-      return s
-    }
-    const segs = token.raw.split('|')
-    const last = segs.length - 1
-    segs.forEach((seg, i) => {
-      if (i > 0) {
-        const p = span('wn-punct')
-        p.textContent = '|'
-        row.appendChild(p)
-      }
-      const isOuter = (i === 0 && meta.cellStart === 1) || (i === last && meta.outerEnd && last > 0)
-      if (isOuter) {
-        const e = span('wn-table-edge')
-        e.textContent = seg
-        row.appendChild(e)
-        return
-      }
-      const col = i - meta.cellStart
-      const align = col >= 0 && col < meta.columns ? meta.alignments[col] : null
-      const cell = span(alignClasses(align))
-      if (context.renderInline) cell.appendChild(context.renderInline(seg))
-      else cell.textContent = seg
-      row.appendChild(cell)
-    })
-    return row
-  },
+  // Cell navigation; every command returns null outside a table region.
+  keymap: [
+    { key: 'Tab', run: nextCell },
+    { key: 'Shift-Tab', run: prevCell },
+    { key: 'Enter', run: nextRowSameColumn },
+  ],
 
   renderToHTML(token: Token, context: StaticRenderContext): string {
-    const meta = token.meta as RowMeta
-    const parts = rowParts(
-      token.raw,
-      meta,
-      () => '<span class="wn-punct">|</span>',
-      (seg, col) => {
-        const align = col >= 0 && col < meta.columns ? meta.alignments[col] : null
-        return `<span class="${alignClasses(align)}">${context.renderInline(seg)}</span>`
-      },
+    const parts = rowSegments(token.raw, token.meta as RowMeta).map((s) =>
+      s.outer
+        ? `<span class="wn-table-edge">${escapeHTML(s.text)}</span>`
+        : `<span class="${s.cls}">${context.renderInline(s.text)}</span>`,
     )
-    return `<span class="wn-table-cells">${parts.join('')}</span>`
+    return `<span class="wn-table-cells">${parts.join('<span class="wn-punct">|</span>')}</span>`
+  },
+
+  /**
+   * Editor row: pipes and outer edges are hidden, and on the caret's row
+   * shown as zero-width `wn-table-pipe` marks (faint, no layout change); each
+   * cell an inline-block mark with its column width and alignment plus
+   * inline spans for its content; a zero-length cell gets a same-width
+   * spacer widget so columns stay aligned.
+   */
+  decorate(token: Token, context: DecorateContext): DecorationSpan[] {
+    const meta = token.meta as RowMeta
+    const out: DecorationSpan[] = []
+    const pipe = (from: number, to: number): void => {
+      out.push({ kind: 'hide', from, to, activeCls: 'wn-table-pipe' })
+    }
+    for (const s of rowSegments(token.raw, meta)) {
+      const end = s.from + s.text.length
+      if (s.from > 0) pipe(s.from - 1, s.from)
+      if (s.outer) {
+        if (end > s.from) pipe(s.from, end)
+        continue
+      }
+      const width = meta.widths[s.col] ?? ''
+      if (end === s.from) {
+        out.push({
+          kind: 'widget',
+          from: s.from,
+          to: s.from,
+          widget: { type: 'cell-spacer', width },
+        })
+        continue
+      }
+      out.push({
+        kind: 'mark',
+        from: s.from,
+        to: end,
+        cls: s.cls,
+        ...(width && { attrs: { style: `width:${width}` } }),
+      })
+      out.push(...context.decorateInline(s.text, s.from))
+    }
+    return out
   },
 }

@@ -1,14 +1,32 @@
 // ─── Editor format ops — pure markdown formatting for shortcuts + toolbar ───
 //
-// Ctrl+B / Ctrl+I / Ctrl+U / Ctrl+K and the toolbar buttons share these over
-// raw document text with a raw-space selection (see editor-text-ops' offset
-// conventions). Every function returns the new text plus the successor
-// selection; the keymap owns commit + caret restore. No DOM here either.
+// Ctrl+B / Ctrl+I / Ctrl+U and the toolbar buttons share these over the raw
+// document text with a half-open source selection [start, end). Every
+// function returns the new text plus the successor selection; the CM6 layer
+// (cm6/commands.ts) dispatches it as a minimal change. No DOM here either.
 
-import { selectedLineRange } from './editor-text-ops'
 import { LIST_ITEM_RE, isBulletMarker } from './editor-indentation'
 import { scanInline } from './tokenizer'
 import type { TokenDef } from './types'
+
+function lineOf(text: string, offset: number): number {
+  let line = 0
+  for (let i = 0; i < offset; i++) if (text[i] === '\n') line++
+  return line
+}
+
+/**
+ * The inclusive lines a clamped selection [s, e) touches. Boundary rule: a
+ * selection ending exactly on a line start does not touch that line.
+ */
+function selectedLineRange(
+  text: string,
+  s: number,
+  e: number,
+): { firstLine: number; lastLine: number } {
+  const end = e > s && text[e - 1] === '\n' ? e - 1 : e
+  return { firstLine: lineOf(text, s), lastLine: lineOf(text, end) }
+}
 
 export interface FormatResult {
   text: string

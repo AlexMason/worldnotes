@@ -6,7 +6,7 @@
 // and regionAt (the cursor-in-block lookup).
 
 import { describe, it, expect } from 'vitest'
-import { buildDocument, regionAt } from '../document'
+import { buildDocument, cachedDocument, regionAt } from '../document'
 import { defaultPlugins } from '../plugins/defaults'
 import type { BlockDef, ContentPlugin, Token } from '../types'
 
@@ -18,7 +18,6 @@ function blockPlugin(blocks: BlockDef[]): ContentPlugin {
     kind: 'content',
     tokens: [],
     blocks,
-    render: (): HTMLElement => document.createElement('span'),
   }
 }
 
@@ -165,5 +164,16 @@ describe('regionAt', () => {
     expect(regionAt(doc.blocks, 0)).toBeNull()
     expect(regionAt(doc.blocks, 4)).toBeNull()
     expect(regionAt(doc.blocks, 99)).toBeNull()
+  })
+})
+
+describe('cachedDocument', () => {
+  it('returns the same model for the same text and plugins, a new one after a change', () => {
+    const a = cachedDocument('| a |\n| - |', defaultPlugins)
+    expect(cachedDocument('| a |\n| - |', defaultPlugins)).toBe(a)
+    const b = cachedDocument('| a |\n| - |\nx', defaultPlugins)
+    expect(b).not.toBe(a)
+    expect(b.lines).toHaveLength(3)
+    expect(cachedDocument('| a |\n| - |\nx', [...defaultPlugins])).not.toBe(b)
   })
 })

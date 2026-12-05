@@ -145,9 +145,6 @@ describe('rewriteLinks — fail-safe splice', () => {
       version: '1.0.0',
       kind: 'content',
       tokens: [{ type: 'shouty', pattern: /!!(.+?)!!/ }],
-      render: () => {
-        throw new Error('editor DOM render is not used by rewriting')
-      },
       renderToHTML: (token, ctx) => ctx.renderInline(` ${token.groups[0] ?? ''}`),
     }
     const plugins = [...defaultPlugins, shouty]

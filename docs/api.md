@@ -455,10 +455,11 @@ callback-failure page is its own diagnostic document and not customizable.)
 
 The reader renders with the **same engine as the editor** (`src/core`:
 line-oriented tokenizer + content plugins + a document-level **block pass**
-for multi-line constructs) — no markdown-it. Output is the editor's
+for multi-line constructs) — no markdown-it. Output is the reader's
 read-only shape (`div[data-line]` lines with dimmed `wn-punct` markers;
 block regions wrapped in `div.wn-code-block` / `div.wn-table` with
-`data-block` provenance). Supported grammar: `#`–`###` headings,
+`data-block` provenance); the editor makes the same grammar decisions as
+decorations over the source. Supported grammar: `#`–`###` headings,
 `**bold**`, `*italic*`, `~~strike~~`, backtick inline code, `> `
 blockquotes, list lines — bullets (`-`/`*`/`+`, displayed as `•`) **and
 ordered markers as typed** (`1.`, `a.`, `A.`, `i.`, `II.`, …) that

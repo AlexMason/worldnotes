@@ -1,11 +1,9 @@
-// @vitest-environment happy-dom
-
 import { describe, it, expect } from 'vitest'
 import { underlinePlugin } from '../plugins/underline'
 import { defaultPlugins } from '../plugins/defaults'
 import { renderDocumentHtml } from '../static-renderer'
 import { tokenizeLine } from '../tokenizer'
-import type { EditorContext, Token } from '../types'
+import type { DecorateContext, Token } from '../types'
 
 const defs = defaultPlugins.flatMap((p) => p.tokens)
 
@@ -25,14 +23,14 @@ describe('underline grammar', () => {
     }
   })
 
-  it('editor DOM: dimmed open/close markers, raw source kept on the span', () => {
+  it('editor: open/close markers hidden, body marked wn-underline', () => {
     const token: Token = { type: 'underline', raw: '<u>hi</u>', groups: ['hi'] }
-    const el = underlinePlugin.render(token, {} as EditorContext) as HTMLElement
-    expect(el.className).toBe('wn-underline')
-    expect(el.dataset.raw).toBe('<u>hi</u>')
-    expect(Array.from(el.childNodes).map((n) => n.textContent)).toEqual(['<u>', 'hi', '</u>'])
-    expect((el.firstChild as HTMLElement).className).toBe('wn-punct')
-    expect((el.lastChild as HTMLElement).className).toBe('wn-punct')
+    const ctx: DecorateContext = { decorateInline: () => [] }
+    expect(underlinePlugin.decorate!(token, ctx)).toEqual([
+      { kind: 'hide', from: 0, to: 3 },
+      { kind: 'mark', from: 3, to: 5, cls: 'wn-underline' },
+      { kind: 'hide', from: 5, to: 9 },
+    ])
   })
 
   it('reader: a classed span, markers escaped, never a raw <u> element', () => {

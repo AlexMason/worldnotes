@@ -1,20 +1,31 @@
 // ─── Live preview — CM6 decoration layer over the plugin grammar ─────────────
-// SPIKE (GH-4 / issue #5). The document is ALWAYS the exact markdown source.
-// `grammarSpans` (tokenizer + BlockDefs + plugin defs — the reader's grammar)
-// says what each source range means; this ViewPlugin turns that into CM6
+// The document is ALWAYS the exact markdown source. `decorateDocument` (the
+// plugins' own `decorate` decisions over the reader's document model) says
+// what each source range means; this ViewPlugin only maps those spans to CM6
 // decorations, collapsing grammar punctuation on every line the selection
-// does not touch. Same per-line activation UX as `activeLines` in
-// editor-render.ts, including block-expand (every line of a fence/table
-// expands when the caret is on any of them).
+// does not touch. Block-expand: every line of a fence expands when the caret
+// is on any of them; regions with `activation: 'line'` (tables) expand only
+// the touched lines.
 
-import { Decoration, ViewPlugin, WidgetType } from '@codemirror/view'
+import { Decoration, ViewPlugin } from '@codemirror/view'
 import type { DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
+import { StateEffect } from '@codemirror/state'
 import type { EditorState, Extension, Range } from '@codemirror/state'
-import type { BlockRegion, ContentPlugin } from '../types'
-import { grammarSpans } from './grammar-spans'
-import type { GrammarSpan } from './grammar-spans'
+import type { BlockRegion, ContentPlugin, LinkContext } from '../types'
+import { decorateDocument } from '../decorate'
+import type { PlacedSpan } from '../decorate'
+import { widgetFor } from './widgets'
 
-/** Source line indices (0-based) the selection touches, block-expanded. */
+/**
+ * Rebuild decorations without a document or selection change — dispatched
+ * when link state read through `links()` changed (e.g. page existence).
+ */
+export const refreshDecorations = StateEffect.define<null>()
+
+/**
+ * Source line indices (0-based) the selection touches, block-expanded for
+ * regions whose `BlockDef.activation` is 'block' (the default).
+ */
 export function activeLineSet(state: EditorState, blocks: BlockRegion[]): Set<number> {
   const active = new Set<number>()
   for (const r of state.selection.ranges) {
@@ -23,6 +34,7 @@ export function activeLineSet(state: EditorState, blocks: BlockRegion[]): Set<nu
     for (let l = first; l <= last; l++) active.add(l)
   }
   for (const region of blocks) {
+    if (region.def.activation === 'line') continue
     for (let l = region.startLine; l <= region.endLine; l++) {
       if (!active.has(l)) continue
       for (let k = region.startLine; k <= region.endLine; k++) active.add(k)
@@ -32,55 +44,32 @@ export function activeLineSet(state: EditorState, blocks: BlockRegion[]): Set<nu
   return active
 }
 
-class TextWidget extends WidgetType {
-  constructor(
-    readonly text: string,
-    readonly cls: string,
-  ) {
-    super()
-  }
-  eq(other: TextWidget): boolean {
-    return other.text === this.text && other.cls === this.cls
-  }
-  toDOM(): HTMLElement {
-    const el = document.createElement('span')
-    el.className = this.cls
-    el.textContent = this.text
-    return el
-  }
-}
-
-class ImageWidget extends WidgetType {
-  constructor(
-    readonly src: string,
-    readonly alt: string,
-  ) {
-    super()
-  }
-  eq(other: ImageWidget): boolean {
-    return other.src === this.src && other.alt === this.alt
-  }
-  toDOM(): HTMLElement {
-    const img = document.createElement('img')
-    img.className = 'wn-image-img'
-    img.setAttribute('src', this.src)
-    img.setAttribute('alt', this.alt)
-    img.setAttribute('loading', 'lazy')
-    img.setAttribute('referrerpolicy', 'no-referrer')
-    return img
-  }
-}
-
 const hideDeco = Decoration.replace({})
 const punctDeco = Decoration.mark({ class: 'wn-punct' })
 const activeLineDeco = Decoration.line({ class: 'wn-line-active' })
+
+function joinCls(...parts: (string | undefined)[]): string {
+  return parts.filter(Boolean).join(' ')
+}
+
+/** Active-line mark of a `hide` span with `activeCls`, one per class. */
+const dimmed = new Map<string, Decoration>()
+function dimmedDeco(cls: string): Decoration {
+  let deco = dimmed.get(cls)
+  if (!deco) {
+    deco = Decoration.mark({ class: `wn-punct ${cls}` })
+    dimmed.set(cls, deco)
+  }
+  return deco
+}
 
 /** Pure span → decoration mapping; exported for tests. */
 export function buildDecorations(
   state: EditorState,
   plugins: ContentPlugin[],
-): { decorations: DecorationSet; spans: GrammarSpan[]; active: Set<number> } {
-  const { spans, blocks } = grammarSpans(state.doc.toString(), plugins)
+  links: LinkContext = {},
+): { decorations: DecorationSet; spans: PlacedSpan[]; active: Set<number> } {
+  const { spans, blocks } = decorateDocument(state.doc.toString(), plugins, links)
   const active = activeLineSet(state, blocks)
   const ranges: Range<Decoration>[] = []
 
@@ -92,38 +81,38 @@ export function buildDecorations(
     const isActive = active.has(sp.line)
     switch (sp.kind) {
       case 'line': {
-        const cls = [sp.cls, isActive ? '' : sp.inactiveCls].filter(Boolean).join(' ')
+        const cls = joinCls(sp.cls, isActive ? sp.activeCls : sp.inactiveCls)
         if (cls) ranges.push(Decoration.line({ class: cls }).range(sp.from))
         break
       }
-      case 'mark':
+      case 'mark': {
+        const cls = joinCls(sp.cls, isActive ? sp.activeCls : sp.inactiveCls)
         if (sp.to > sp.from) {
-          ranges.push(
-            Decoration.mark({ class: sp.cls, attributes: sp.attrs }).range(sp.from, sp.to),
-          )
+          ranges.push(Decoration.mark({ class: cls, attributes: sp.attrs }).range(sp.from, sp.to))
         }
         break
+      }
       case 'hide':
-        if (sp.to > sp.from) ranges.push((isActive ? punctDeco : hideDeco).range(sp.from, sp.to))
+        if (sp.to > sp.from) {
+          const deco = !isActive ? hideDeco : sp.activeCls ? dimmedDeco(sp.activeCls) : punctDeco
+          ranges.push(deco.range(sp.from, sp.to))
+        }
         break
       case 'replace':
         if (sp.to > sp.from) {
-          ranges.push(
-            (isActive
-              ? punctDeco
-              : Decoration.replace({ widget: new TextWidget(sp.text ?? '', sp.cls ?? '') })
-            ).range(sp.from, sp.to),
-          )
+          const deco = isActive
+            ? punctDeco
+            : sp.widget
+              ? Decoration.replace({ widget: widgetFor(sp.widget) })
+              : hideDeco
+          ranges.push(deco.range(sp.from, sp.to))
         }
         break
-      case 'image':
-        if (!isActive) {
-          ranges.push(
-            Decoration.widget({
-              widget: new ImageWidget(sp.src ?? '', sp.alt ?? ''),
-              side: 1,
-            }).range(sp.from),
-          )
+      case 'widget':
+        // Content widgets (images, bullets) are collapsed-state only; layout
+        // widgets (table cell spacers) stay while editing so columns align.
+        if (sp.widget && (!isActive || sp.widget.type === 'cell-spacer')) {
+          ranges.push(Decoration.widget({ widget: widgetFor(sp.widget), side: 1 }).range(sp.from))
         }
         break
     }
@@ -139,22 +128,31 @@ export interface LivePreview {
 }
 
 /**
- * The live-preview extension. Rebuilds on doc/selection change; whole-document
- * (the grammar's block pass is not incremental — a known issue, see findings).
+ * The live-preview extension. Rebuilds on doc/selection change and on `refreshDecorations`; the walker
+ * memoises per document string, so selection-only updates skip the grammar
+ * pass. `links` is read at every rebuild (page-relative wiki links follow
+ * the current page; existence answers feed the missing-link class).
  */
-export function livePreview(plugins: ContentPlugin[]): LivePreview {
+export function livePreview(
+  plugins: ContentPlugin[],
+  links: () => LinkContext = () => ({}),
+): LivePreview {
   const vp = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet
       active: Set<number>
       constructor(view: EditorView) {
-        const built = buildDecorations(view.state, plugins)
+        const built = buildDecorations(view.state, plugins, links())
         this.decorations = built.decorations
         this.active = built.active
       }
       update(u: ViewUpdate): void {
-        if (u.docChanged || u.selectionSet) {
-          const built = buildDecorations(u.state, plugins)
+        if (
+          u.docChanged ||
+          u.selectionSet ||
+          u.transactions.some((tr) => tr.effects.some((e) => e.is(refreshDecorations)))
+        ) {
+          const built = buildDecorations(u.state, plugins, links())
           this.decorations = built.decorations
           this.active = built.active
         }

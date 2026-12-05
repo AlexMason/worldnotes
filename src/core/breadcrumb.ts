@@ -1,6 +1,5 @@
 // ─── Breadcrumb chrome ───────────────────────────────────────────────────────
-// Renders the editor header trail. Shared by the production editor
-// (editor-render.ts) and the CM6 spike surface so both paint identical chrome.
+// Renders the editor header trail (painted by editor-chrome-sync.ts).
 
 import { slugDisplayName } from '../shared/slug'
 

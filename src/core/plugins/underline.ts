@@ -1,5 +1,5 @@
-import type { ContentPlugin, Token, EditorContext, StaticRenderContext } from '../types'
-import { withPunct } from './inline'
+import type { ContentPlugin, Token, StaticRenderContext, DecorationSpan } from '../types'
+import { wrappedSpans } from './inline'
 
 import { escapeHTML, escapeAttr } from '../escape'
 
@@ -16,13 +16,11 @@ export const underlinePlugin: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'underline', pattern: /<u>([^<]+)<\/u>/ }],
-  render(token: Token, _ctx: EditorContext): HTMLElement {
-    const el = withPunct('wn-underline', '<u>', token.groups[0] ?? '', '</u>')
-    el.dataset.raw = token.raw // cursor fidelity, as strikethrough
-    return el
-  },
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     const inner = escapeHTML(token.groups[0] ?? '')
     return `<span class="wn-underline" data-raw="${escapeAttr(token.raw)}"><span class="wn-punct">&lt;u&gt;</span>${inner}<span class="wn-punct">&lt;/u&gt;</span></span>`
+  },
+  decorate(token: Token): DecorationSpan[] {
+    return wrappedSpans(token.raw, '<u>', '</u>', 'wn-underline')
   },
 }

@@ -34,7 +34,7 @@ Browser (anonymous)                  Browser (authenticated)
 
 | Directory     | Runs in        | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/core/`   | browser + node | The ONE render engine: line tokenizer + document-level **block pass** (`document.ts` — fenced code, pipe tables as multi-line regions), content plugins (each with an interactive `render()` and a static `renderToHTML()`; block plugins add a declarative `BlockDef`), interactive DOM renderer (`renderer.ts`/`line-renderer.ts`) + DOM-free static renderer (`static-renderer.ts`, used by the SSR read path), shared DOM↔source text model (`content-text.ts`), editor DOM/state/render/navigation/lifecycle, editing shortcuts (`editor-keymap.ts` + pure `editor-text-ops.ts`/`editor-format.ts`), plugin registry, `PageBuffers` (content model), `PageStore` contract, editor stylesheets (`styles.ts`) |
+| `src/core/`   | browser + node | The ONE render engine: line tokenizer + document-level **block pass** (`document.ts` — fenced code, pipe tables as multi-line regions; `cachedDocument` memoises the last pass so the decoration walker, key commands and table controls share one parse per document version), content plugins (each with a static `renderToHTML()`, a DOM-free `decorate()` for the editor, optional pure `keymap` commands and `rewriteLink`; block plugins add a declarative `BlockDef`; one table row splitter `splitRow` in `plugins/table.ts`; pure table commands in `plugins/table-ops.ts`), DOM-free static renderer (`static-renderer.ts`, used by the SSR read path), decoration walker (`decorate.ts`), pure edit helpers (`text-edit.ts`), the CodeMirror 6 editor (`editor.ts` mount, `editor-session-nav.ts` page switching/sessions, `cm6/` view/commands/live preview/widgets/table controls/page sessions/images/theme), DOM-free autosave (`editor-save.ts`), header chrome sync (`editor-chrome-sync.ts`), shortcut table (`shortcuts.ts`), pure formatting (`editor-format.ts`), toolbar + link field, plugin registry, `PageStore` contract, editor stylesheets (`styles.ts`) |
 | `src/client/` | browser        | Editor bootstrap: `main.ts` mounts the editor over `api-page-store.ts` (fetch + versions + conflicts) and builds the header actions (Search / All pages / Admin — admins only / sign-out)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `src/server/` | node           | Fastify app: config, auth (OIDC/sessions/role resolver/login gate), DB (pool/migrations/repositories incl. users), render (reader adapter over core static renderer, layout, status documents, title extraction), routes, LRU cache                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `src/shared/` | both           | Env-agnostic code: `slug.ts` policy, `roles.ts` (role enum, single source of truth), `url-policy.ts`, `url-helpers.ts`, `dto.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -50,19 +50,24 @@ Boundary rules (enforced by tooling):
 - **Single renderer:** the read path IS the core engine —
   `src/server/render/reader.ts` wraps `renderDocumentHtml` from
   `src/core/static-renderer.ts` (import it directly, never the core barrel).
-  Reader output is the editor's shape: `div[data-line]` lines, dimmed
-  `wn-punct` markers, literal markdown source; multi-line blocks arrive as
-  `div.{wrapperClass}[data-block]` regions grouped generically by both
-  renderers (plugins declare detection + metadata via `BlockDef` — there are
-  no structural render hooks, so `data-line`/`<br>` emission lives in exactly
-  one place per surface). Grammar lives only in `src/core/plugins/` and the
-  block pass (`src/core/document.ts`); cross-surface structural parity is
-  pinned by `src/core/__tests__/surface-parity.test.ts` with ONE structural
-  divergence (internal links: span in the editable DOM, anchor statically)
-  plus CSS-only collapsed styling shared by both surfaces (hidden image
-  source/pipes, hairline separators) and the editor-only `data-expanded`
-  marker — the parity harness compares collapsed trees, so display states
-  cannot hide structural drift.
+  The reader emits plugin `renderToHTML` output: `div[data-line]` lines,
+  dimmed `wn-punct` markers, literal markdown source; multi-line blocks
+  arrive as `div.{wrapperClass}[data-block]` regions grouped generically
+  (plugins declare detection + metadata via `BlockDef` — there are no
+  structural render hooks). The editor is a CodeMirror 6 view over the exact
+  markdown source: `decorate.ts` walks the SAME `buildDocument` model and
+  asks each token's plugin `decorate()` for `DecorationSpan`s (line classes,
+  marks, hidden punctuation, replace/widget stand-ins), which
+  `cm6/live-preview.ts` maps to CM6 decorations. Each token has ONE decision
+  site — its plugin, where `decorate` and `renderToHTML` share the same
+  helpers (href/src safety, link class, link base). Grammar lives only in
+  `src/core/plugins/` and the block pass (`src/core/document.ts`); parity
+  tests compare the editor's collapsed text and class vocabulary with the
+  reader's. Sanctioned divergences: internal links are `<a href>` statically
+  but a `data-page` span in the editor; table column widths are
+  proportional in the editor only (the reader keeps equal flex cells); and
+  `BlockDef.inactiveLineClass` (the collapsed table separator) is
+  editor-only.
 - **Admin-trusted HTML is the one raw sink:** the `headerHtml`/`footerHtml`
   settings are emitted verbatim — on the read path by `render/layout.ts`
   inside `<main>`, and in the editor via the config embedded by
@@ -89,7 +94,7 @@ Boundary rules (enforced by tooling):
   `[text](internal)`) get `wn-link-missing` when the target is known not to
   exist — chosen in one place (`plugins/link-class.ts`, `wikiLinkClass`) for
   both plugins and both surfaces, driven by an optional `pageExists(slug)`
-  on `StaticRenderContext` / `EditorContext` (`true`/`false`/`undefined`;
+  on `StaticRenderContext` / `DecorateContext` (`true`/`false`/`undefined`;
   **unknown renders like an existing page** — a false "missing" is worse than
   a missed one). Reader: `render/reader.ts` collects the document's link
   slugs (`core/link-slugs.ts` records what the plugins ask during a real
@@ -104,9 +109,9 @@ Boundary rules (enforced by tooling):
   computed server-side with the same `resolveLinkExistence`), batches
   further lookups to `GET /api/pages-exist` (150 ms debounce, 60 s
   staleness, failures stay unknown) and records its own saves/deletes. Answers
-  arriving after render re-class links IN PLACE (`link-existence-sync.ts`),
-  never by re-rendering (caret/selection safety). Styling is CSS-only
-  (`styles.ts`; tokens in `docs/theming.md`).
+  arriving after render re-class links by re-running decorations with a fresh
+  `pageExists` (`refreshLinks` in `cm6/view.ts`), never by touching the
+  document. Styling is CSS-only (`styles.ts`; tokens in `docs/theming.md`).
 - **Page titles are one rule, `core/page-title.ts`:** a page's title is its
   first H1 (block-aware, so fenced `# x` never counts), else its humanized
   slug. The server stores it in `pages.title` on every create/save/move
@@ -148,34 +153,44 @@ Boundary rules (enforced by tooling):
   CSS; `/admin` is deliberately passed no `themeCss` (anti-lockout). Admin
   `?previewTheme=<id>` is resolved per request in `routes/pages-html.ts`
   (`resolveTheme`) and forces `no-store`/no-304. No renderer grammar changes.
-- **Text fidelity:** region lines render byte-exact DOM text — fences, pipes
-  and separator dashes stay present as text (dimmed/zero-sized by CSS), so
-  `extractContentText` round-trips with no `data-raw` on lines. `data-raw`
-  belongs to token spans only (wiki links, list bullets, where display
-  glyphs may differ from source). `content-text.ts` is the single
-  implementation of this mapping for BOTH input serialization and caret
-  math; the corpus property test (`content-text.test.ts`) asserts
-  `extract(render(doc)) === doc`.
-- **Tables are flex divs, not `<table>`:** `.wn-table-row{display:flex}` +
-  `flex:1 1 0` cells. Chosen over `display:table` (anonymous-cell layout
-  jumps when a row expands to raw text mid-edit; contenteditable-in-table
-  caret quirks) and real `<table>` tags (the HTML parser drops stray `<tr>`
-  in the string path; semantic-HTML was ruled out by the reader==editor
-  decision). Columns are equal-width; sizing is out of scope.
+- **Text fidelity:** the editor document IS the markdown source. Live
+  preview only decorates it — punctuation is hidden or dimmed, bullets and
+  images are replace widgets, fences/pipes/separator dashes stay text — so
+  there is no DOM↔source mapping: selections, clipboard, undo and saves all
+  work on source offsets. Edits the editor defines itself (formatting,
+  list/table commands, link and image insertion) are pure string functions
+  returning a `TextEdit`, dispatched as one minimal CM6 change
+  (`applyTextEdit` in `cm6/commands.ts`, `minimalChange` in `text-edit.ts`)
+  — never a whole-document replace.
+- **Tables are flex rows, not `<table>`:** the reader renders
+  `.wn-table-row{display:flex}` + `flex:1 1 0` cells (equal width; real
+  `<table>` tags were ruled out — the HTML parser drops stray `<tr>` in the
+  string path). In the editor each cell is an inline-block `wn-table-cell`
+  mark sized by the plugin's proportional column widths (longest cell
+  source per column, 8 % floor), with `:---:` alignment honoured, inline
+  markup parsed in cells and a spacer widget for empty cells. Pipes are
+  hidden while the caret is outside the table and dimmed inside it; the
+  separator row collapses to zero height outside.
 
 ## Content model & save flow
 
-The editor holds whole-document strings per page in `PageBuffers`
-(`Map<slug, string>` + per-page `EditorHistory` snapshot stacks; the loaded
-state is the undo baseline). DOM input events extract raw markdown
-(`extractContentText`, honoring plugin `data-raw` boundaries) and replace the
-buffer. Debounced autosave calls `PageStore.save(page, content)`; the HTTP
-store PUTs `{content}` with `If-Match: "<version>"` and handles 409 (conflict
-toast with _Load theirs_), 404 (create-on-save), and 401 (auth-expired toast).
-The debounce captures its page at SCHEDULE time, not fire time — a save
-still pending when the user navigates persists the page that was TYPED ON
-(fire-time `getCurrentPage()` would instead POST the destination's seeded
-buffer and silently skip the originating page's edits).
+Each page the editor has open keeps its own CodeMirror `EditorState` in
+`cm6/page-sessions.ts` (`Map<slug, EditorState>`): navigating swaps
+`view.setState`, so every page keeps its own CM6 history across
+navigation; moves re-key the map; loading or seeding a page from the store
+starts a fresh state (empty history; the loaded text is the baseline).
+`historyDepth` maps to CM6 `history({ minDepth })`. Every document change
+schedules a save through `editor-save.ts` (DOM-free): debounced autosave
+calls `PageStore.save(page, content)`; the HTTP store PUTs `{content}` with
+`If-Match: "<version>"` and handles 409 (conflict toast with _Load theirs_),
+404 (create-on-save), and 401 (auth-expired toast); any other failure shows
+_Failed to save page_. The debounce captures its page at SCHEDULE time, not
+fire time — a save still pending when the user navigates persists the page
+that was TYPED ON (a fire-time "current page" would instead save the
+destination's seeded text and silently skip the originating page's edits).
+`flush()` runs a pending save and awaits every save in flight;
+`retarget(from, to)` makes a pending save follow a moved page. `setContent`
+(server text) is undoable but never schedules a save.
 
 **Wiki-link resolution (relative vs root):** `[[beta]]` resolves under the
 page it is written on, `[[/beta]]` from the site root, and the configured
@@ -184,11 +199,11 @@ lives in ONE env-agnostic pair in `shared/slug.ts`: `wikiLinkBase(pageSlug,
 homeSlug)` picks the base and `wikiLinkAddress(target, base)` turns a target
 into a root-absolute address (`/alpha/beta`). Only the wiki-link plugin knows
 a token is a wiki link, so it converts there — `data-page`, the reader
-`href`, and `onNavigate` all carry the address — and every downstream
-consumer (navigation folding below, `wikiLinkClass`, `link-existence-sync`,
-the API store) keeps its single root-semantics fold. The base travels as
+`href`, and the editor's link clicks all carry the address — and every
+downstream consumer (navigation folding below, `wikiLinkClass`, the API
+store) keeps its single root-semantics fold. The base travels as
 `linkBase` on `LinkContext` (shared by `StaticRenderContext` and
-`EditorContext`): the editor derives it per render from the current page and
+`DecorateContext`): the editor derives it from the page in the view and
 the RAW `homeSlug` option; the server's `createReaderRenderer(pages,
 getHomeSlug)` derives it from the page slug every caller must pass
 (`render(src, pageSlug)`, `linkExistence(src, pageSlug)` for the editor
@@ -200,92 +215,84 @@ schemes, `#`, `?`) and targets that fold to nothing are never prefixed, so
 navigation refuses them on every page exactly as it does at the root.
 
 **Navigation folding:** every in-editor navigation source (link clicks,
-breadcrumb/header nav, popstate, `instance.navigate`) funnels through
-`editor-navigation.ts`'s `navigateToPage`, which folds the target through
-`navTargetToSlug` (`shared/slug.ts` — the same fold the API store and the
-plugins' static hrefs use) BEFORE anything is keyed: buffer keys, trail
-segments, the pushState URL, and saves share one canonical slug, so
+breadcrumb/header nav, popstate, `instance.navigate`) funnels through the
+editor's `navigateTo` (`editor.ts`), which folds the target through
+`pageAddressToSlug` (`editor-navigation.ts`, over `navTargetToSlug` in
+`shared/slug.ts` — the same fold the API store and the plugins' static
+hrefs use) BEFORE anything is keyed: session keys, trail segments, the
+pushState URL, and saves share one canonical slug, so
 `[x](/Blog/First-Post)` and `[[blog/first-post]]` open the SAME page. A
 target that cannot fold (empty, non-latin like `[[中文]]`, a reserved route
 like `/all`, or an absolute URL — refused pre-fold, since `slugify` would
 otherwise mangle `https://x/y` into a junk `https/x/y` page) is REFUSED with
 a warning toast: the reader renders such targets as literal text, and opening
-a raw-keyed phantom buffer would produce a page that can never persist.
+a raw-keyed phantom page would produce a page that can never persist.
 Missing pages are not a dead end: navigation opens a seeded
 `# Human Title` editor and the create-on-save flow persists the first edit
 (the client has no 404 status page and no create dialog; the reader keeps
-its plain anonymous 404). `loadPage`'s store load is wrapped in
-`try/finally` + a failure toast — a network error can neither freeze the
-input handler (`isNavigating` stuck) nor surface as an unhandled rejection.
+its plain anonymous 404). The store load runs BEFORE the trail changes; a
+failure leaves the editor on the previous page with a toast.
 **No-blank-pages invariant (route-level):** a PUT whose content is
 whitespace-only deletes the page (version-guarded `deleteIfMatch` → 204, so
 a stale client can never destroy newer content); blank/absent POSTs are
 refused (400). The editor stays on the deleted page with a _Page deleted_
 toast — the store drops the tracked version, so undoing or typing again
 recreates the page through the create path; a blank save of a never-created
-page performs no network at all. Undo granularity is per input batch
-(snapshot), not per character — an accepted trade-off after removing Yjs.
+page performs no network at all. Undo follows CM6 history: typing groups by
+time (`newGroupDelay`), every command is one step.
 
 ## Keyboard handling
 
-Keydown flows through ONE ordered pipeline in
-`editor-lifecycle.ts`, with the binding table (single source for the help
-overlay + `docs/shortcuts.md`) exported from `editor-keymap.ts`:
+Keys are CodeMirror keymaps, in precedence order (`cm6/view.ts`):
 
-1. **Undo/redo** chords (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`).
-2. **Editing keymap** (`editor-keymap.ts`): line move/duplicate/delete,
-   word delete/motion, bold/italic/underline/link wrapping (also exposed as
-   `format(action)`, the one path the toolbar buttons share with the
-   chords), `Ctrl+A` (page body
-   only, never the chrome), `Ctrl+S` save flush.
-   Selections map DOM ↔ raw offsets through the direction-biased
-   two-ended mapping in `caret-offset.ts` (`getSelectionOffsets` /
-   `setSelectionOffsets`; end-biased fallbacks so a range end on a line
-   boundary maps to covered text, never the next line's start). Ops
-   compute on pure document strings (`editor-text-ops.ts`,
-   `editor-format.ts`) and commit through `commitModelEdit`
-   (`editor-commit.ts`). Un-mappable selections and formatting inside block
-   regions are consume-and-noop.
-3. **Plugin `onKeydown`** dispatch (syntax behavior: list-item Tab/Enter
-   continuation; unmodified chords only).
-4. **Plain-key fallbacks** (Tab insert, Enter newline, single-code-point
-   Backspace) — all modifier-guarded, so `Ctrl+Backspace` etc. can never
-   leak into the naive path, and all model commits (an un-mappable
-   selection changes nothing).
+1. **worldnotes keymap** (`worldnotesKeymap` in `cm6/commands.ts`,
+   `Prec.high`): format chords `Ctrl+B/I/U`, `Ctrl+K` link field, `Ctrl+S`
+   save flush, line move/duplicate/delete and word delete/motion mapped to
+   CM6 built-ins (`moveLineUp/Down`, `copyLineDown`, `deleteLine`,
+   `deleteGroupBackward`, `cursorGroup*`, `selectGroup*`), undo/redo
+   (`Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y`). `Ctrl+/` is declined so the help
+   overlay gets it. Formatting inside block regions is consume-and-noop.
+2. **Plugin keymaps** (`pluginKeyBindings`): each content plugin's
+   `keymap` is a list of pure `TextCommand`s (`(text, selection, ctx) →
+   TextEdit | null`, DOM- and CM6-free so `plugins/defaults` stays
+   loadable by the server) — list Enter/Tab/Shift-Tab, table
+   Tab/Shift-Tab/Enter. A `null` answer falls through to the next binding.
+3. **CM6 defaults** (`defaultKeymap` + `historyKeymap`) minus the keys
+   worldnotes owns (`Ctrl+I`, `Ctrl+U`, `Ctrl+/` never reach
+   `selectParentSyntax`, `undoSelection` or `toggleComment`).
+
+The binding table (single source for the help overlay and
+`docs/shortcuts.md`) is `SHORTCUT_BINDINGS` in `src/core/shortcuts.ts`; each
+row names the CM6 keys it documents, and a test holds them against the
+keymaps both ways.
 
 **Formatting toolbar.** `editor-toolbar.ts` fills the `wn-toolbar` row
-(created by `editor-lifecycle.ts`, not a UIPlugin: buttons need the model-commit
-path). Each button calls `EditingKeymap.format(action)` — the same code as its
-chord — so toggling, the single undo step, autosave and inert-in-blocks can't
-drift. `mousedown` is cancelled so a press never blurs the editor or collapses
-its selection. Enabled/pressed state is derived from the markdown source
-(`activeFormats` in `editor-format.ts`) on `selectionchange`, never from DOM
+(mounted by `editor.ts`, not a UIPlugin: buttons need the view). Each button
+runs `formatAction` (`cm6/commands.ts`) — the same code as its chord — so
+toggling, the single undo step, autosave and inert-in-blocks can't drift; the
+**Table** button inserts a 3-column table on its own lines with the caret in
+the first header cell. Selection is CM6 state and survives blur, so buttons
+act on it whatever the browser did to the DOM selection; `mousedown` is
+cancelled so a press keeps focus (and the soft keyboard) in the editor.
+Enabled/pressed state is derived from the markdown source (`activeFormats`
+in `editor-format.ts`) on selection/document changes, never from DOM
 styling.
 
-On touch the compatibility `mousedown` comes after the tap, too late to stop
-the browser collapsing the selection, and a `selectionchange` in between would
-disable the button under the finger (a disabled button swallows its click). So
-`pointerdown` on a button snapshots the editor selection (page, offsets, text)
-and freezes the state refresh until the `click`, `pointercancel`, or — if no
-click follows — 300 ms after `pointerup` (5 s at most for a press never
-released); keyboard activation drops the snapshot. `click` restores the
-snapshot when the live selection differs and the text is unchanged, then runs
-the action.
-
 **Link field.** The toolbar's **Link** button and `Ctrl+K` both call
-`editor-link.ts` `open()`: it captures the selection offsets AND the page text,
-opens `link-field.ts` in the toolbar row (a combobox like the page-move field),
-and on a valid answer applies the link through `commitModelEdit` — dropping it
-without a write if the page or its text changed while the field was open.
-Input classification and link construction are the pure `link-input.ts`
-(URL vs wiki target, `isSafeHref`, slug fold under the current page's link
-base, `findLinkAt` for editing an existing link). Page-name suggestions come
-from the optional `PageStore.suggest`, which `ApiPageStore` serves from
+`editor-link.ts` `open()`: it captures the page, the document AND the
+selection from CM6 state, opens `link-field.ts` in the toolbar row (a
+combobox like the page-move field), and on a valid answer applies the link
+as one minimal change — dropping it without a write if the page or its text
+changed while the field was open. Input classification and link
+construction are the pure `link-input.ts` (URL vs wiki target, `isSafeHref`,
+slug fold under the current page's link base, `findLinkAt` for editing an
+existing link). Page-name suggestions come from the optional
+`PageStore.suggest`, which `ApiPageStore` serves from
 `GET /api/pages?scope=name` (slug/title only, so body matches cannot crowd
-out pages named like the query). The field opens prefilled — with an existing
-link's target, else the single-line selected text (≤ 200 chars) — and fully
-selected, so typing replaces it and **Link** alone links the selection to the
-page it names.
+out pages named like the query). The field opens prefilled — with an
+existing link's target, else the single-line selected text (≤ 200 chars) —
+and fully selected, so typing replaces it and **Link** alone links the
+selection to the page it names.
 
 The field is a native `<form>` (`enterkeyhint="go"`): its `submit` event is
 the single commit path, so desktop Enter, a soft keyboard's Go/Enter key (which
@@ -295,55 +302,32 @@ never submits. The ✕ button cancels. Blur cancels only on fine-pointer devices
 and never when focus moves to the field's own controls; on touch the soft
 keyboard closing must not abandon the field.
 
-**Model commits.** `editor-commit.ts` is the ONE path for edits the editor
-defines itself: `commitModelEdit` = `setPageText` (one undo step) → forced
-render → restore caret-or-selection → scroll the caret line into view →
-debounced save (plugins' `onUpdate` follows the render); `replaceSelection`
-wraps it for "replace the selection with text". Besides the keymap and the
-fallbacks, a `beforeinput` handler routes typing over / deleting a
-**non-collapsed** selection here (`insertText`, `insertParagraph`,
-`delete*`, `deleteByCut`). The browser's own version removes the text but
-keeps the emptied `div[data-line]` shells (deleted lines return as blank
-lines), and a range cutting into a `data-raw` span loses the edit.
-Collapsed carets stay native (spellcheck/autocorrect); composition and
-`insertReplacementText` are never intercepted.
+**Link clicks.** On a collapsed line a click on an internal link navigates;
+on the active line a plain click places the caret and `Ctrl+Click`
+navigates. External links open in a new tab only with `Ctrl+Click`, re-gated
+through `classifyLinkTarget` + `isSafeHref` at click time.
 
-**Selection is model state.** `render()` without an explicit caret target
-restores a live range selection by raw offsets (direction kept, clamped to
-the text; its focus end picks the active line) instead of collapsing it.
-Line activation is frozen while the primary mouse button is down (a rebuild
-at drag start detaches the browser's drag anchor); one check runs at
-mouseup. Plain `ArrowUp`/`ArrowDown` chains keep a goal x across
-line-activation rebuilds (which reset the browser's own memory) and
-re-apply it on each landed line via `caretPositionFromPoint`.
-
-**Clipboard carries source.** The rendered DOM deliberately differs from
-the markdown (wiki links show labels, bullets a glyph, table pipes and image
-URLs are hidden), so `copy`/`cut` never let the browser serialize it: they
-write `text/plain` from the buffer slice at the selection's raw offsets,
-and cut deletes through `commitModelEdit` (one undo step). An empty
-selection copies/cuts the caret's whole line incl. its break; pasting that
-exact text back with a collapsed caret inserts it as a line above
-(VS Code/CodeMirror line-wise semantics). Paste reads `text/plain`, else
-`text/uri-list`, normalizes `\r\n?` → `\n`, and commits via
-`replaceSelection` — never DOM insertion (text placed inside a `data-raw`
-span would be swallowed by extraction). Selections reaching outside the
-editor are left to the browser. No `text/html` flavor is written yet.
+**Clipboard carries source.** The document is the markdown, so CM6's native
+copy/cut/paste already move source text (wiki-link targets, `- ` bullets,
+table pipes, image URLs), with CM6's linewise copy/cut of the caret line
+when nothing is selected. worldnotes adds only image paste (below) and a
+`text/uri-list` fallback when the clipboard has no `text/plain`.
 
 **Photos: convert in the browser, validate on the server.** When
 `EditorOptions.imageUploader` is set (the client passes
-`createMediaUploader()`), `editor-lifecycle.ts` routes image pastes, file
-drops and `instance.insertImages(files)` (the toolbar picker's entry point)
-through `core/editor-image.ts`. Core never touches the network: the
+`createMediaUploader()`), image pastes, file drops (`cm6/view.ts`) and
+`instance.insertImages(files)` (the toolbar picker's entry point) go through
+`cm6/images.ts`, with the clipboard rule and markdown in the pure
+`core/editor-image.ts`. Core never touches the network: the
 uploader (`client/media-upload.ts`) first runs `client/photo-convert.ts`
 (`createImageBitmap` with EXIF orientation → canvas downscale to
 `PHOTO_MAX_SIDE` = 2048 px → PNG; a PNG that already fits is sent as-is), then
 POSTs it to `POST /api/media/photos`. The paste rule: an image on the
 clipboard wins unless the clipboard also carries both `text/plain` and
 `text/html` (Word/Excel attach a rendered PNG next to real text). Images are
-inserted as `![name](/media/N)` at the start of the selection through
-`commitModelEdit` (one undo step each), refused inside fences/tables, and
-never inserted into a different page than the one the upload started on.
+inserted as `![name](/media/N)` at the caret (one undo step each), refused
+inside fences/tables, and never inserted into a different page than the one
+the upload started on.
 The server never trusts the client's conversion: `png-sanitize.ts` verifies
 the PNG chunk structure and CRCs, enforces the same `PHOTO_MAX_SIDE`
 (`shared/media-policy.ts`), and rewrites the file with an allowlist of
@@ -380,6 +364,18 @@ server validator in the style of `png-sanitize.ts`, a client converter where
 conversion is wanted, and its route. The serve headers will need revisiting
 for PDFs (`CSP default-src 'none'` blocks in-browser viewing;
 `Content-Disposition`).
+
+**Tables.** While the caret is in a table, `Tab` / `Shift+Tab` move to the
+next / previous cell (`Tab` in the last cell appends a row) and `Enter`
+moves to the same column in the next row (appending one at the end) — the
+table plugin's `keymap` over `plugins/table-ops.ts`. `cm6/table-controls.ts`
+shows +/− buttons only while the caret is in a table (same on touch), as
+small overlays on the table's own edges (nothing reserved, no layout
+change): "+" on each row boundary at the left edge and on each column
+boundary of the header's top edge, "−" for the caret's row and column. Each
+runs one indexed `table-ops` command as a single transaction (one undo
+step); deleting the header row or the last column is refused and that
+control is disabled.
 
 `Ctrl+/` + `Escape` are owned by the shortcuts-help overlay UIPlugin
 (document capture + stopPropagation), NOT the keymap — single owner, no
@@ -463,14 +459,14 @@ Editor side: the current page's breadcrumb crumb (or "Move page…" in the
 header menu, `chrome.ts`) opens `core/page-move-field.ts` in place of the
 breadcrumb — input folded like a wiki target, inline slug-policy errors, Enter
 moves, Escape/blur cancels. `core/editor-page-move.ts` then **flushes the
-pending and in-flight saves first** (`editor-lifecycle.ts` `flushSaves`; the
+pending and in-flight saves first** (`editor-save.ts` `flush`; the
 debounced save captures its page at schedule time and would otherwise land
 on the old slug) and refuses to move when that flush failed. It calls the
-optional `PageStore.move`, re-keys moved buffers (undo history kept,
-`PageBuffers.renamePage`) **together with any save still pending for them**
-(`retargetSave` — text typed while the move was in flight is saved under the
-new slug; `saveNow` never saves a page the editor no longer holds, whose
-empty text would read as a deleting blank save), drops buffers of rewritten
+optional `PageStore.move`, re-keys moved page sessions (undo history kept,
+`sessions.rename`) **together with any save still pending for them**
+(`retarget` — text typed while the move was in flight is saved under the
+new slug; a save never runs for a page the editor no longer holds, whose
+empty text would read as a deleting blank save), drops sessions of rewritten
 pages, reloads the current page if its own text was rewritten and nothing was
 typed during the move, moves the trail, and fires `onPageMoved` BEFORE
 repainting — so `main.ts` replaces the URL and `onTrailChange` never pushes a

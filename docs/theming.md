@@ -306,7 +306,6 @@ Shown as `token → fallback when unset`.
 | Tables                         | `--wn-color-table-border` → `border`; `--wn-color-table-head-bg` → `transparent`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Selection                      | `--wn-color-selection-fg` → `currentColor`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Shortcuts overlay              | `--wn-color-shortcuts-bg` → `surface`; `-fg` → `fg`; `-border` → `border`; `-group` → `fg-muted`; `-keys-bg` → `code-bg`; `-keys-fg` → `code`                                                                                                                                                                                                                                                                                                                                        |
-| Remote cursors                 | `--wn-color-cursor-label-fg` → `#fff`                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Site bands                     | `--wn-color-band-fg` → `fg-muted`; `--wn-color-band-border` → `border`                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ### Aliases (legacy chrome names)
@@ -353,13 +352,35 @@ the stable hooks are the `.wn-*` classes:
   `.wn-code-block` / `.wn-code-fence` / `.wn-code-line`,
   `.wn-table` / `-row` / `-head` / `-sep` / `-cells` / `-cell` / `-edge`,
   `.wn-align-left|center|right`, `.wn-image` / `-img` / `-alt` / `-src`.
+- **Editor surface (CodeMirror 6):** `.wn-cm-host` (wraps the CM6 editor
+  inside `.wn-editor-col`), `.wn-editor` (the CM6 content element,
+  `.cm-content`), `.cm-line` (one per source line — there are no per-region
+  wrapper elements), `.wn-line-active` (lines the selection touches; a
+  whole fence when the caret is on any of its lines, but only the caret's
+  own row of a table), `.wn-region-first` / `.wn-region-last` (first/last
+  line of a fence or table), `.wn-placeholder` (inline in the empty first
+  line). Tables: `.wn-table-cell` marks (inline-block, proportional width as
+  an inline style; `.wn-table-cell-empty` spacer for `||` cells) drawn as
+  one shared grid (cells' right + bottom borders, the row line's left
+  border, the header line's top border, all `--wn-color-table-border`),
+  `.wn-table-pipe` (the caret row's pipes: zero-width, dimmed as
+  `.wn-punct`; other rows hide them), `.wn-table-sep-collapsed` (separator
+  line while the caret is not on it: zero height, no rule),
+  `.wn-table-has-controls`, and the +/− buttons `.wn-table-ctl` (`-row-add`,
+  `-row-del`, `-col-add`, `-col-del`, row placement `-after`, right-edge
+  column `-last`); column buttons sit in one `.wn-table-colbar` at the
+  start of the header line, positioned at the column boundaries (never
+  inside a cell). The buttons overlay the table's edges — nothing is
+  reserved for them and the table does not move when they appear. Sized by
+  `--wn-table-ctl-size` (44 px `--wn-touch-target` hit area under
+  `pointer: coarse`).
 - **Editor chrome:** `.wn-root`, `.wn-toolbar`, `.wn-toolbar-group`,
-  `.wn-toolbar-btn` (`--bold|italic|underline|list|link|image`), `.wn-link-field`
+  `.wn-toolbar-btn` (`--bold|italic|underline|list|table|link|image`), `.wn-link-field`
   (a `form`), `.wn-link-field-input`, `.wn-link-field-btn`
   (`.wn-link-field-submit`, `.wn-link-field-cancel`), `.wn-link-field-msg`
   (`--error`), `.wn-link-field-list`, `.wn-link-field-option` (`-title`,
   `-slug`), `.wn-body`,
-  `.wn-left-sidepanel`, `.wn-right-sidepanel`, `.wn-footer`, `.wn-placeholder`,
+  `.wn-left-sidepanel`, `.wn-right-sidepanel`, `.wn-footer`,
   `.wn-overlay`, `.wn-toast*`, `.wn-shortcuts*`.
 - **Reader-only:** `ul.wn-page-list`, `.wn-search-form`, `.wn-status`,
   `.wn-site-header` / `.wn-site-footer` (bands, both surfaces),
@@ -367,6 +388,11 @@ the stable hooks are the `.wn-*` classes:
   themes gallery (`.wn-themes`, `.wn-theme*`) is styled with the same tokens,
   but `/admin` never loads a theme, so none of the `/admin` selectors are
   themeable.
+
+Theme selectors written for the old editor DOM — `div[data-line]` lines
+inside `.wn-editor`, `.wn-table[data-expanded]` — no longer match in the
+editor (the reader still emits that shape and is unchanged). Target the
+CM6 hooks above, or better, tokens.
 
 Links to internal pages carry state: a link whose target page exists is a
 plain `.wn-wiki-link` (solid underline); a link whose target is known **not**
@@ -383,9 +409,9 @@ text.
 Rules of thumb for theme authors:
 
 - **Prefer tokens.** Class selectors work too (your theme is later in the
-  cascade) but structural rules (`display`, flex layout, `white-space`,
-  `display: none` on image/pipe punctuation) are load-bearing: the editor and
-  reader share one DOM-text model, and the corpus fidelity tests assume it.
+  cascade) but structural rules (`display`, flex/inline-block layout,
+  `white-space`, `display: none` on image/pipe punctuation, the zero-height
+  collapsed separator) are load-bearing for both surfaces' layout.
 - **Never hide, reorder or generate text** with CSS in a way that changes
   what users select/copy in the editor. Presentation properties (colour,
   font, spacing, borders, shadows, `letter-spacing`) are safe.
@@ -401,23 +427,33 @@ Rules of thumb for theme authors:
 | Content rules (headings, code, tables, lists, images, selection, focus)                    | `src/core/styles.ts` — `EDITOR_CONTENT_CSS`                                                                                              |
 | Site header/footer bands                                                                   | `src/core/styles.ts` — `SITE_BANDS_CSS`                                                                                                  |
 | Editor chrome (layout, header, toolbar, panels, toasts, overlay)                           | `src/core/editor-dom.ts` — `EDITOR_CHROME_CSS` (never shipped to the reader: `.wn-root` is `display:flex; height:100%; overflow:hidden`) |
+| Editor surface (CM6 layout, region lines, table cells)                                     | `src/core/cm6/theme.ts` — `CM6_CSS`                                                                                                      |
+| Table +/− controls (editor only)                                                           | `src/core/cm6/table-controls.ts` — `TABLE_CONTROLS_CSS`                                                                                  |
 | Reader chrome (bar, crumbs, nav, search, admin form, users table, status) + legacy aliases | `src/server/render/layout.ts` — `VIEW_CSS`                                                                                               |
 
-The reader **is** the editor, read-only: the article carries
-`class="wn-root wn-article"` and embeds the same token + content strings, so
+The reader and the editor share the token + content strings: the article
+carries `class="wn-root wn-article"`, the editor emits the same class
+vocabulary (`wn-h1`, `wn-bold`, `wn-wiki-link`, …) as decorations, so
 restyling content restyles both. Restyling content in source means editing
-`src/core/styles.ts`; restyling it from a theme means tokens.
+`src/core/styles.ts`; restyling it from a theme means tokens. In the editor
+the CM6 and table-control rules join the base sheet (`injectStyles`) before
+the theme sheet, which stays last; none use `!important`, so the theme wins
+at equal specificity.
 
-**Collapsed vs expanded** (editor, and collapsed everywhere on the reader):
-while a line is not the cursor's, its rendered form shows — image
-punctuation/alt/src spans and table pipes are hidden by CSS (`display:
-none`; the text nodes stay in the DOM — fidelity and caret math are
-CSS-independent) and the table separator collapses to a hairline. The moment
-the cursor enters the line (or, for blocks, ANY line of the region),
-line-renderer marks the wrapper `data-expanded="true"` and the whole region
-renders as plain raw source. Expanded state exists only in the editor DOM.
-Parity tests compare collapsed TREES, so these remain display-only
-divergences — CSS tokens never alter DOM text.
+**Collapsed vs active** (editor; the reader is always collapsed): on a line
+the selection does not touch, the rendered form shows — grammar
+punctuation, image source and table pipes are hidden, bullets and images
+are stand-in widgets, and the table separator line collapses to zero height
+(`wn-table-sep-collapsed`). On an active line (`wn-line-active`; for a
+fence, ANY of its lines activates them all; a table activates only the
+caret's row) the source shows, punctuation dimmed as `wn-punct`. Table pipes
+stay zero-width in both states, so entering a table never moves its cells.
+Either way the document is the exact markdown: CSS never changes what users
+select or copy.
+
+**Table widths.** Editor table columns are proportional (longest cell per
+column, 8 % floor, inline `width` on each `wn-table-cell`); reader tables
+keep equal-width flex cells. This is a deliberate editor-only divergence.
 
 **Header/footer bands.** `.wn-site-header` / `.wn-site-footer` are
 admin-authored **raw HTML** shown to all readers: inside `<main>` on the

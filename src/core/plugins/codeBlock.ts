@@ -1,18 +1,14 @@
 // ─── Code block plugin — fenced ``` ``` ``` ``` ``` ``` ``` ``` ``` ``` ───────
 // The first consumer of the block pass (document.ts). Purely DECLARATIVE:
-// detection + verbatim line mode + classes. There is no render() work —
-// region lines are single text tokens the existing renderers emit verbatim
-// (escapeHTML on the static path, TextNode in the DOM). That IS the grammar:
-// nothing inside a fence is parsed, so `**bold**`, [[wiki]], |tables| and
-// <script> survive as literal source on BOTH surfaces.
-//
-// Fidelity: fence characters and the language label stay in the DOM text
-// (dimmed via wn-code-fence), so extractContentText round-trips without any
-// data-raw (block-region lines never use data-raw — see content-text.ts).
+// detection + verbatim line mode + classes. No per-token work — region lines
+// are single text tokens the reader emits verbatim (escapeHTML) and the editor
+// leaves undecorated apart from the walker's line classes. That IS the
+// grammar: nothing inside a fence is parsed, so `**bold**`, [[wiki]], |tables|
+// and <script> survive as literal source on BOTH surfaces.
 //
 // GFM-compat: an unclosed fence runs to EOF.
 
-import type { ContentPlugin, Token, EditorContext, BlockDef } from '../types'
+import type { ContentPlugin, BlockDef } from '../types'
 
 const FENCE_OPEN = /^```/
 const FENCE_CLOSE = /^\s*```\s*$/
@@ -49,10 +45,4 @@ export const codeBlockPlugin: ContentPlugin = {
   kind: 'content',
   tokens: [],
   blocks: [codeBlockDef],
-
-  /** Block-only plugin: its lines are verbatim text tokens; nothing here
-   *  ever reaches render() unless a token type leaks (it can't). */
-  render(_token: Token, _context: EditorContext): HTMLElement {
-    return document.createElement('span')
-  },
 }

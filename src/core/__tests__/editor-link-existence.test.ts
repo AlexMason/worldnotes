@@ -7,7 +7,6 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
-import { extractContentText } from '../content-text'
 import type { PageExistenceResolver } from '../types'
 
 const DOC = 'first line\nsee [[here]] and [[gone]] and [[later]] and [x](gone-too)'
@@ -85,31 +84,29 @@ describe('editor link state', () => {
     expect(fake.requested).toContain('later')
   })
 
-  it('re-classes links in place when an answer arrives (no re-render, text untouched)', async () => {
+  it('re-classes links when an answer arrives (document untouched, nothing saved)', async () => {
     const fake = fakeResolver({ here: true, gone: false })
-    const { editorDiv } = await mount(fake)
-    const later = link(editorDiv, 'later')
-    const textBefore = extractContentText(editorDiv)
+    const { instance, editorDiv } = await mount(fake)
+    expect(link(editorDiv, 'later').classList.contains('wn-link-missing')).toBe(false)
 
     fake.answer('later', false)
-    expect(link(editorDiv, 'later')).toBe(later) // same node
-    expect(later.classList.contains('wn-link-missing')).toBe(true)
+    expect(link(editorDiv, 'later').classList.contains('wn-link-missing')).toBe(true)
 
     fake.answer('gone', true) // a missing page got created
     expect(link(editorDiv, 'gone').classList.contains('wn-link-missing')).toBe(false)
-    expect(extractContentText(editorDiv)).toBe(textBefore)
+    expect(instance.getContent()).toBe(DOC)
+    expect(instance.canUndo()).toBe(false)
   })
 
   it('re-classes relative links by their RESOLVED slug', async () => {
     const fake = fakeResolver({})
     const { editorDiv } = await mount(fake, 'alpha')
-    const later = link(editorDiv, 'later')
     expect(fake.requested).toContain('alpha/later')
 
     fake.answer('later', false) // the root page is irrelevant here
-    expect(later.classList.contains('wn-link-missing')).toBe(false)
+    expect(link(editorDiv, 'later').classList.contains('wn-link-missing')).toBe(false)
     fake.answer('alpha/later', false)
-    expect(later.classList.contains('wn-link-missing')).toBe(true)
+    expect(link(editorDiv, 'later').classList.contains('wn-link-missing')).toBe(true)
   })
 
   it('unsubscribes from the resolver on destroy', async () => {

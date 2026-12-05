@@ -4,7 +4,8 @@
 // Real editor mount with a fake PageTitleResolver: loaded pages are named from
 // their buffer (live), unloaded ancestors from the resolver, else their slug.
 
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { EditorView } from '@codemirror/view'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
 import type { PageTitleResolver } from '../types'
@@ -47,10 +48,15 @@ async function mount(fake: ReturnType<typeof fakeTitles>, pages: Record<string, 
     onTitleChange: (title) => titles.push(title),
     onTrailChange: (trail) => trails.push(trail),
   }).mount()
-  const editorDiv = container.querySelector('.wn-editor') as HTMLElement
+  const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+  const type = (text: string): void =>
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      userEvent: 'input.type',
+    })
   const crumbs = (): string[] =>
     Array.from(container.querySelectorAll('.wn-breadcrumb .wn-crumb')).map((c) => c.textContent!)
-  return { instance, editorDiv, crumbs, titles, trails }
+  return { instance, type, crumbs, titles, trails }
 }
 
 afterEach(() => {
@@ -75,18 +81,16 @@ describe('editor page titles', () => {
 
   it('follows the H1 live while typing, falling back to the slug without one', async () => {
     const fake = fakeTitles({})
-    const { editorDiv, crumbs, titles, trails } = await mount(fake, {
+    const { type, crumbs, titles, trails } = await mount(fake, {
       'lore/gods/old': '# Old Ones\n\nbody',
     })
     const trailPaints = trails.length
 
-    editorDiv.textContent = '# Older Ones\n\nbody'
-    editorDiv.dispatchEvent(new Event('input', { bubbles: true }))
+    type('# Older Ones\n\nbody')
     expect(crumbs().at(-1)).toBe('Older Ones')
     expect(titles.at(-1)).toBe('Older Ones')
 
-    editorDiv.textContent = 'no heading\n\nbody'
-    editorDiv.dispatchEvent(new Event('input', { bubbles: true }))
+    type('no heading\n\nbody')
     expect(crumbs().at(-1)).toBe('Old')
     expect(titles).toEqual(['Old Ones', 'Older Ones', 'Old'])
     // Title repaints are not trail changes.
@@ -100,13 +104,15 @@ describe('editor page titles', () => {
       lore: '# Lore of Ashfall\n\nintro',
     })
 
-    await instance.navigate('lore')
+    instance.navigate('lore')
+    await vi.waitFor(() => expect(instance.getCurrentPage()).toBe('lore'))
     expect(crumbs()).toEqual(['Home', 'Lore of Ashfall'])
     expect(titles.at(-1)).toBe('Lore of Ashfall')
 
     // Back down: the now-loaded parent is named from its buffer, never asked.
     const askedBefore = fake.requested.length
-    await instance.navigate('lore/gods/old')
+    instance.navigate('lore/gods/old')
+    await vi.waitFor(() => expect(instance.getCurrentPage()).toBe('lore/gods/old'))
     expect(crumbs()).toEqual(['Home', 'Lore of Ashfall', 'Gods', 'Old Ones'])
     expect(titles.at(-1)).toBe('Old Ones')
     expect(fake.requested.slice(askedBefore)).not.toContain('lore')

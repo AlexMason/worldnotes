@@ -216,6 +216,14 @@ describe('DEFAULT_CSS (var(--wn-*) references)', () => {
     expect(text).toContain('.wn-overlay')
     expect(text).toContain('.wn-toolbar')
   })
+
+  it('ships no rules for the retired contenteditable DOM', () => {
+    createEditorDOM(container)
+    const text = getStyleText()
+
+    expect(text).not.toContain('.wn-remote-cursor')
+    expect(text).not.toContain('[data-expanded]')
+  })
 })
 
 // ─── Theme option (Plan 04-02) ────────────────────────────────────────────────
@@ -296,6 +304,12 @@ describe('createEditorDOM themeAppend option', () => {
     expect(getStyleText()).toContain('var(--wn-color-bg')
     expect(themeEl()?.textContent).toBe('.wn-root { --wn-color-bg: #000; }')
     // Cascade order: base sheet first, theme immediately after.
+    expect(getInjectedStyle()?.nextElementSibling).toBe(themeEl())
+  })
+
+  it('carries the CM6 layout in the base sheet, so the theme sheet comes after it', () => {
+    createEditorDOM(container, undefined, 'a{}')
+    expect(getStyleText()).toContain('.wn-cm-host .cm-line')
     expect(getInjectedStyle()?.nextElementSibling).toBe(themeEl())
   })
 
@@ -460,6 +474,15 @@ describe('new UI slots (header, body, sidepanels, footer)', () => {
     expect(bodyChildren[2]).toBe(dom.rightSidepanel)
   })
 
+  it('the content column holds the CM6 host and the overlay slot, no contenteditable', () => {
+    const dom = createEditorDOM(container)
+
+    const col = dom.editorWrap.querySelector('.wn-editor-col')!
+    expect(Array.from(col.children)).toEqual([dom.cmHost, dom.overlay])
+    expect(dom.cmHost.className).toBe('wn-cm-host')
+    expect(container.querySelector('[contenteditable]')).toBeNull()
+  })
+
   it('sidepanels are display:none when empty', () => {
     const dom = createEditorDOM(container)
 
@@ -540,10 +563,10 @@ describe('insertSiteBands', () => {
     // bands are siblings of the content column: header above, footer below
     const children = Array.from(dom.editorWrap.children)
     expect(children.indexOf(header!)).toBeLessThan(
-      children.indexOf(dom.editorDiv.closest('.wn-editor-col')!),
+      children.indexOf(dom.cmHost.closest('.wn-editor-col')!),
     )
     expect(children.indexOf(footer!)).toBeGreaterThan(
-      children.indexOf(dom.editorDiv.closest('.wn-editor-col')!),
+      children.indexOf(dom.cmHost.closest('.wn-editor-col')!),
     )
   })
 

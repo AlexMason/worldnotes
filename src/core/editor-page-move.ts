@@ -5,8 +5,8 @@
 //
 //   1. flush the pending/in-flight save FIRST — a debounced save captured
 //      before the move would otherwise land on the old slug afterwards;
-//   2. move: buffers of moved pages are re-keyed (undo history kept),
-//      buffers of other pages whose links the server rewrote are dropped (the
+//   2. move: sessions of moved pages are re-keyed (undo history kept),
+//      sessions of other pages whose links the server rewrote are dropped (the
 //      next visit reloads them), and the current page reloads when its own
 //      content was rewritten;
 //   3. the trail follows, `onPageMoved` fires (hosts replace the URL), then
@@ -18,14 +18,12 @@
 
 import type { EditorOptions, PageMoveResult, PageStore } from './types'
 import type { EditorStateAPI } from './editor-state'
-import type { EditorRenderAPI } from './editor-render'
 import type { NotificationSystem } from './notifications'
 import { applyTrailNavigation } from './editor-navigation'
 
 export interface PageMoverDeps {
   state: EditorStateAPI
   pageStore: PageStore
-  render: EditorRenderAPI
   notifications: NotificationSystem
   options: EditorOptions
   /**
@@ -35,6 +33,16 @@ export interface PageMoverDeps {
   flushSaves(): Promise<boolean>
   /** A page was re-keyed: a debounced save still pending for `from` follows to `to`. */
   retargetSave(from: string, to: string): void
+  /** Re-key the page session `from` → `to` (undo history kept). */
+  renameSession(from: string, to: string): void
+  /** Forget a page's session (the next visit reloads it). */
+  dropSession(slug: string): void
+  /** Current text of a page the editor holds, else undefined. */
+  textOf(slug: string): string | undefined
+  /** Replace a page's session with fresh server text (empty history). */
+  reloadSession(slug: string, text: string): void
+  /** The trail followed a move: re-sync the view and repaint the chrome. */
+  refresh(): void
 }
 
 export interface PageMover {
@@ -47,18 +55,17 @@ export interface PageMover {
 }
 
 export function createPageMover(deps: PageMoverDeps): PageMover {
-  const { state, pageStore, render, notifications, options } = deps
+  const { state, pageStore, notifications, options } = deps
 
   function follow(from: string, to: string, result?: PageMoveResult): void {
     applyTrailNavigation(state, to)
     options.onPageMoved?.(from, to, result)
-    render.render(true)
-    render.renderBreadcrumb()
+    deps.refresh()
   }
 
-  /** Re-key a moved page's buffer AND any save still pending for it. */
+  /** Re-key a moved page's session AND any save still pending for it. */
   function rekey(from: string, to: string): void {
-    state.getPageBuffers().renamePage(from, to)
+    deps.renameSession(from, to)
     deps.retargetSave(from, to)
   }
 
@@ -68,8 +75,7 @@ export function createPageMover(deps: PageMoverDeps): PageMover {
     if (!(await deps.flushSaves())) {
       return 'Your latest edits could not be saved — the page was not moved.'
     }
-    const buffers = state.getPageBuffers()
-    const flushed = buffers.getPageText(from)
+    const flushed = deps.textOf(from)
 
     let result: PageMoveResult
     try {
@@ -82,23 +88,19 @@ export function createPageMover(deps: PageMoverDeps): PageMover {
 
     for (const pair of result.moved) rekey(pair.from, pair.to)
     const current = result.moved.find((pair) => pair.from === from)?.to ?? from
-    for (const slug of result.rewritten) if (slug !== current) buffers.dropPage(slug)
+    for (const slug of result.rewritten) if (slug !== current) deps.dropSession(slug)
     // Its own links were rewritten server-side (e.g. absolute links into its
     // subtree): adopt the server text, which also records the new version —
     // unless the user typed during the move. Their text wins; the next save
     // then surfaces the usual conflict instead of silently losing input.
-    if (result.rewritten.includes(current) && buffers.getPageText(current) === flushed) {
+    if (result.rewritten.includes(current) && deps.textOf(current) === flushed) {
       try {
         const fresh = await pageStore.load(current)
-        if (fresh !== null && buffers.getPageText(current) === flushed) {
-          buffers.setPageText(current, fresh)
-          buffers.clearHistory(current)
-        }
+        if (fresh !== null && deps.textOf(current) === flushed) deps.reloadSession(current, fresh)
       } catch (e) {
         console.error('worldnotes: reloading the moved page failed', e)
       }
     }
-
     follow(from, current, result)
     const others = result.rewritten.filter((slug) => slug !== current).length
     notifications.notify({

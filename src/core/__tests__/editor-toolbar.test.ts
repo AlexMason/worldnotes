@@ -1,42 +1,45 @@
 // @vitest-environment happy-dom
 
-// ─── Formatting toolbar: end-to-end through the real editor ─────────────────
+// ─── Formatting toolbar: end-to-end through the real CM6 editor ─────────────
 // Mounts the actual editor and drives the toolbar buttons like a user. The
-// real-browser parts (focus/selection retention on press, touch) are NOT
-// modelled by happy-dom; see the plan's manual test steps.
+// selection is CM6 state; real-browser focus/touch behaviour is covered by
+// the review's browser pass.
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
+import { EditorView } from '@codemirror/view'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
-import { getSelectionOffsets, setSelectionOffsets } from '../caret-offset'
 import type { ImageUploader } from '../types'
 
 const DOC = 'alpha one\nbeta two\ngamma three'
 
-async function mount(home: string, saveDebounceMs = 5, imageUploader?: ImageUploader) {
+async function mount(pages: Record<string, string>, opts: { imageUploader?: ImageUploader } = {}) {
   const container = document.createElement('div')
   document.body.appendChild(container)
   const saves: string[] = []
   const instance = await createEditor(container, {
-    pageStore: createMemoryPageStore({ home }),
-    saveDebounceMs,
+    pageStore: createMemoryPageStore(pages),
+    saveDebounceMs: 5,
     initialPage: 'home',
     onSave: (_page, content) => saves.push(content),
-    imageUploader,
+    imageUploader: opts.imageUploader,
   }).mount()
   // Fake timers drive the autosave debounce and the toolbar's rAF refresh.
   vi.useFakeTimers()
-  const editorDiv = container.querySelector('.wn-editor') as HTMLElement
+  const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+  // happy-dom fires `selectionchange` synchronously when a focused CM6 view
+  // writes its DOM selection, re-entering the update; browsers queue it. So
+  // the view never takes real focus here: focus requests are recorded.
+  const focus = vi.spyOn(view, 'focus').mockImplementation(() => undefined)
   const button = (action: string) =>
-    container.querySelector(`.wn-toolbar-btn[data-action="${action}"]`) as HTMLButtonElement
-  return { container, instance, editorDiv, saves, button }
-}
-
-/** Place the selection and let the toolbar's rAF-coalesced refresh run. */
-async function select(editorDiv: HTMLElement, start: number, end = start): Promise<void> {
-  setSelectionOffsets(editorDiv, start, end)
-  document.dispatchEvent(new Event('selectionchange'))
-  await vi.advanceTimersByTimeAsync(40)
+    container.querySelector<HTMLButtonElement>(`.wn-toolbar-btn[data-action="${action}"]`)!
+  /** Place the selection and let the rAF-coalesced refresh run. */
+  const select = async (anchor: number, head = anchor): Promise<void> => {
+    view.dispatch({ selection: { anchor, head } })
+    await vi.advanceTimersByTimeAsync(40)
+  }
+  const pressed = (action: string) => button(action).getAttribute('aria-pressed')
+  return { container, instance, view, focus, saves, button, select, pressed }
 }
 
 afterEach(() => {
@@ -46,34 +49,39 @@ afterEach(() => {
 
 describe('editor toolbar', () => {
   it('renders an accessible formatting toolbar, first in the wn-toolbar row', async () => {
-    const { container, button } = await mount(DOC)
+    const { container, button } = await mount({ home: DOC })
     const group = container.querySelector('.wn-toolbar > .wn-toolbar-group')!
     expect(group.getAttribute('role')).toBe('toolbar')
     expect(group.getAttribute('aria-label')).toBe('Formatting')
     expect(group.previousElementSibling).toBeNull()
     expect(button('bold').getAttribute('aria-label')).toBe('Bold')
     expect(button('bold').title).toBe('Bold (Ctrl+B)')
-    expect(['bold', 'italic', 'underline', 'list'].every((a) => button(a) !== null)).toBe(true)
+    expect(button('link').title).toBe('Link (Ctrl+K)')
+    expect(button('table').getAttribute('aria-label')).toBe('Insert table')
+    expect(button('table').hasAttribute('aria-pressed')).toBe(false)
+    const actions = Array.from(group.querySelectorAll<HTMLElement>('.wn-toolbar-btn')).map(
+      (b) => b.dataset.action,
+    )
+    expect(actions).toEqual(['bold', 'italic', 'underline', 'list', 'link', 'table'])
+    expect(button('bold').disabled).toBe(false) // the state selection is usable at once
   })
 
-  it('buttons are disabled until the selection is inside the editor, and again when it leaves', async () => {
-    const { editorDiv, button } = await mount(DOC)
-    expect(button('bold').disabled).toBe(true)
-    await select(editorDiv, 0, 5)
-    expect(button('bold').disabled).toBe(false)
-    window.getSelection()!.removeAllRanges()
-    document.dispatchEvent(new Event('selectionchange'))
-    await vi.advanceTimersByTimeAsync(40)
-    expect(button('bold').disabled).toBe(true)
+  it('mousedown on a button is cancelled so focus stays in the editor', async () => {
+    const { button } = await mount({ home: DOC })
+    for (const action of ['bold', 'list', 'link', 'table']) {
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      button(action).dispatchEvent(down)
+      expect(down.defaultPrevented).toBe(true)
+    }
   })
 
-  it('mousedown on a button is cancelled so the editor keeps its selection', async () => {
-    const { editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
-    button('bold').dispatchEvent(down)
-    expect(down.defaultPrevented).toBe(true)
-    expect(getSelectionOffsets(editorDiv)).toEqual({ start: 0, end: 5 })
+  it('a press refocuses an unfocused editor and acts on its kept selection', async () => {
+    const { instance, view, focus, button, select } = await mount({ home: DOC })
+    await select(0, 5)
+    expect(view.hasFocus).toBe(false)
+    button('bold').click()
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(instance.getContent()).toBe('**alpha** one\nbeta two\ngamma three')
   })
 
   it.each([
@@ -84,8 +92,8 @@ describe('editor toolbar', () => {
   ])(
     '%s applies the same edit as its chord, as one undo step, and autosaves',
     async (action, firstLine) => {
-      const { instance, editorDiv, button, saves } = await mount(DOC)
-      await select(editorDiv, 0, 5)
+      const { instance, button, saves, select } = await mount({ home: DOC })
+      await select(0, 5)
       button(action).click()
       expect(instance.getContent()).toBe(`${firstLine}\nbeta two\ngamma three`)
 
@@ -97,75 +105,130 @@ describe('editor toolbar', () => {
     },
   )
 
-  it('a second press toggles the format off and the button reflects the caret', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
+  it('a second press toggles the format off and the button reflects it', async () => {
+    const { instance, button, select, pressed } = await mount({ home: DOC })
+    await select(0, 5)
     button('bold').click() // the inner text stays selected
-    expect(button('bold').getAttribute('aria-pressed')).toBe('true')
+    expect(pressed('bold')).toBe('true')
     button('bold').click()
     expect(instance.getContent()).toBe(DOC)
-    expect(button('bold').getAttribute('aria-pressed')).toBe('false')
+    expect(pressed('bold')).toBe('false')
   })
 
-  it('pressed state follows the caret across formats', async () => {
-    const { editorDiv, button } = await mount('a **b** <u>c</u> *d*\n- item')
-    await select(editorDiv, 4)
-    expect(button('bold').getAttribute('aria-pressed')).toBe('true')
-    expect(button('underline').getAttribute('aria-pressed')).toBe('false')
-    await select(editorDiv, 11)
-    expect(button('underline').getAttribute('aria-pressed')).toBe('true')
-    expect(button('bold').getAttribute('aria-pressed')).toBe('false')
-    await select(editorDiv, 24)
-    expect(button('list').getAttribute('aria-pressed')).toBe('true')
+  it('aria-pressed follows the selection for bold, italic, underline, link and list', async () => {
+    const text = 'a **b** <u>c</u> *d* [[e]]\n- item'
+    const { select, pressed } = await mount({ home: text })
+    const states = () =>
+      ['bold', 'italic', 'underline', 'link', 'list'].filter((a) => pressed(a) === 'true')
+    await select(4)
+    expect(states()).toEqual(['bold'])
+    await select(11)
+    expect(states()).toEqual(['underline'])
+    await select(18)
+    expect(states()).toEqual(['italic'])
+    await select(23)
+    expect(states()).toEqual(['link'])
+    await select(text.length - 1)
+    expect(states()).toEqual(['list'])
+    await select(1)
+    expect(states()).toEqual([])
+  })
+
+  it('refreshes after typing (document change), coalesced to one frame', async () => {
+    const { view, select, pressed } = await mount({ home: 'x' })
+    await select(1)
+    expect(pressed('bold')).toBe('false')
+    view.dispatch({ changes: { from: 0, to: 1, insert: '**bold**' }, selection: { anchor: 3 } })
+    expect(pressed('bold')).toBe('false') // not yet: next frame
+    await vi.advanceTimersByTimeAsync(40)
+    expect(pressed('bold')).toBe('true')
   })
 
   it('the list button toggles a multi-line selection and skips fenced lines', async () => {
     const text = 'one\ntwo\n```\ncode\n```'
-    const { instance, editorDiv, button } = await mount(text)
-    await select(editorDiv, 0, text.length)
+    const { instance, button, select } = await mount({ home: text })
+    await select(0, 7)
     button('list').click()
     expect(instance.getContent()).toBe('- one\n- two\n```\ncode\n```')
+    expect(instance.undo()).toBe(true)
+    // A selection that ends inside the fence is a block selection: disabled.
+    await select(0, text.length)
+    expect(button('list').disabled).toBe(true)
   })
 
-  it('is disabled and inert inside fenced code', async () => {
-    const text = '```\ncode line\n```'
-    const { instance, editorDiv, button } = await mount(text)
-    await select(editorDiv, 8)
-    for (const action of ['bold', 'italic', 'underline', 'list']) {
+  it('the list button removes bullets when every selected line has one', async () => {
+    const text = '- one\n- two'
+    const { instance, button, select, pressed } = await mount({ home: text })
+    await select(0, text.length)
+    expect(pressed('list')).toBe('true')
+    button('list').click()
+    expect(instance.getContent()).toBe('one\ntwo')
+  })
+
+  it.each([
+    ['fenced code', '```\ncode line\n```', 8],
+    ['a table', '| a | b |\n| --- | --- |\n| c | d |', 3],
+  ])('is disabled and inert inside %s', async (_name, text, at) => {
+    const { instance, button, select } = await mount({ home: text })
+    await select(at)
+    for (const action of ['bold', 'italic', 'underline', 'list', 'link', 'table']) {
       expect(button(action).disabled).toBe(true)
       button(action).click()
     }
     expect(instance.getContent()).toBe(text)
+    expect(document.querySelector('.wn-link-field')).toBeNull()
+  })
+
+  it('the Table button inserts a 3-column table on its own lines, caret in the first header cell', async () => {
+    const { instance, view, button, select } = await mount({ home: 'intro\nafter' })
+    await select(2)
+    button('table').click()
+    expect(instance.getContent()).toBe(
+      'intro\n|  |  |  |\n| --- | --- | --- |\n|  |  |  |\n\nafter',
+    )
+    expect(view.state.selection.main.head).toBe('intro\n| '.length)
+    expect(instance.undo()).toBe(true)
+    expect(instance.getContent()).toBe('intro\nafter')
+  })
+
+  it('the Table button fills a blank line in place', async () => {
+    const { instance, button, select } = await mount({ home: '' })
+    await select(0)
+    button('table').click()
+    expect(instance.getContent()).toBe('|  |  |  |\n| --- | --- | --- |\n|  |  |  |')
+  })
+
+  it('refreshes right away after a page swap (setState fires no update)', async () => {
+    const { instance, button, select } = await mount({
+      home: DOC,
+      code: '```\ncode\n```',
+    })
+    await select(0, 5)
+    expect(button('bold').disabled).toBe(false)
+    instance.navigate('code')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(instance.getCurrentPage()).toBe('code')
+    expect(button('bold').disabled).toBe(true) // caret at 0 is in the fence
+  })
+
+  it('hides its buttons while the link field is open and refreshes when they return', async () => {
+    const { container, button, select } = await mount({ home: '```\nx\n```\nplain' })
+    await select(14)
+    expect(button('bold').disabled).toBe(false)
+    ;(container.querySelector('[data-action="link"]') as HTMLButtonElement).click()
+    expect(button('bold').closest<HTMLElement>('.wn-toolbar-group')!.hidden).toBe(true)
+    const esc = container.querySelector('.wn-link-field-input')!
+    esc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(button('bold').closest<HTMLElement>('.wn-toolbar-group')!.hidden).toBe(false)
+    await select(1)
+    expect(button('bold').disabled).toBe(true)
   })
 
   it('is removed with the editor', async () => {
-    const { container, instance } = await mount(DOC)
+    const { container, instance } = await mount({ home: DOC })
     instance.destroy()
     expect(container.querySelector('.wn-toolbar-group')).toBeNull()
-  })
-
-  it('the list button is pressed only when its press would remove (fenced lines ignored)', async () => {
-    const text = '- one\n- two\n```\ncode\n```'
-    const { editorDiv, button } = await mount(text)
-    await select(editorDiv, 0, text.length)
-    expect(button('list').getAttribute('aria-pressed')).toBe('true')
-  })
-
-  it('does no work for selection changes while hidden, and catches up when shown again', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    expect(button('bold').disabled).toBe(false)
-    const toolbarEl = button('bold').closest('.wn-toolbar-group') as HTMLElement
-    toolbarEl.hidden = true
-    window.getSelection()!.removeAllRanges()
-    document.dispatchEvent(new Event('selectionchange'))
     await vi.advanceTimersByTimeAsync(40)
-    expect(button('bold').disabled).toBe(false) // not recomputed while hidden
-    toolbarEl.hidden = false
-    document.dispatchEvent(new Event('selectionchange'))
-    await vi.advanceTimersByTimeAsync(40)
-    expect(button('bold').disabled).toBe(true)
-    expect(instance.getContent()).toBe(DOC)
   })
 })
 
@@ -182,216 +245,56 @@ describe('editor toolbar — Image button', () => {
   }
 
   it('is not rendered when the editor has no image uploader', async () => {
-    const { container, button } = await mount(DOC)
-    expect(button('image')).toBeNull()
+    const { container } = await mount({ home: DOC })
+    expect(container.querySelector('[data-action="image"]')).toBeNull()
     expect(container.querySelector('.wn-toolbar-file')).toBeNull()
   })
 
-  it('renders a labelled, non-toggle button that follows the selection state', async () => {
-    const { editorDiv, button } = await mount(DOC, 5, uploader())
+  it('renders a labelled, non-toggle button after Table', async () => {
+    const { button } = await mount({ home: DOC }, { imageUploader: uploader() })
     expect(button('image').getAttribute('aria-label')).toBe('Insert image')
     expect(button('image').hasAttribute('aria-pressed')).toBe(false)
-    expect(button('image').disabled).toBe(true)
-    await select(editorDiv, 3)
-    expect(button('image').disabled).toBe(false)
-    expect(button('image').hasAttribute('aria-pressed')).toBe(false)
+    expect(button('table').nextElementSibling).toBe(button('image'))
   })
 
   it('opens the hidden multi-file image picker on press', async () => {
-    const { container, editorDiv, button } = await mount(DOC, 5, uploader())
+    const { container, button, select } = await mount({ home: DOC }, { imageUploader: uploader() })
     const input = container.querySelector('.wn-toolbar-file') as HTMLInputElement
     expect(input.type).toBe('file')
     expect(input.accept).toBe('image/*')
     expect(input.multiple).toBe(true)
     expect(input.hidden).toBe(true)
-    const open = vi.spyOn(input, 'click')
-    await select(editorDiv, 3)
+    const open = vi.spyOn(input, 'click').mockImplementation(() => undefined)
+    await select(3)
     button('image').click()
     expect(open).toHaveBeenCalledTimes(1)
   })
 
-  it('uploads picked files and inserts them at the caret like a paste', async () => {
+  it('uploads picked files and inserts them at the caret, resetting the input', async () => {
     const up = uploader()
-    const { container, instance, editorDiv } = await mount(DOC, 5, up)
-    await select(editorDiv, 5)
+    const { container, instance, select } = await mount({ home: DOC }, { imageUploader: up })
+    const input = container.querySelector('.wn-toolbar-file') as HTMLInputElement
+    await select(5)
     await pick(container, [photo])
     expect(up).toHaveBeenCalledWith(photo)
     expect(instance.getContent()).toBe('alpha![beach](/media/5) one\nbeta two\ngamma three')
-  })
-
-  it('resets the input after a pick so the same file can be chosen again', async () => {
-    const up = uploader()
-    const { container, instance, editorDiv } = await mount('', 5, up)
-    const input = container.querySelector('.wn-toolbar-file') as HTMLInputElement
-    await select(editorDiv, 0)
-    await pick(container, [photo])
     expect(input.value).toBe('')
-    await pick(container, [photo])
-    expect(up).toHaveBeenCalledTimes(2)
-    expect(instance.getContent()).toBe('![beach](/media/5)![beach](/media/5)')
   })
 
   it('does nothing when the dialog is dismissed without a file', async () => {
     const up = uploader()
-    const { container, editorDiv } = await mount(DOC, 5, up)
-    await select(editorDiv, 3)
+    const { container, select } = await mount({ home: DOC }, { imageUploader: up })
+    await select(3)
     await pick(container, [])
     expect(up).not.toHaveBeenCalled()
   })
 
   it('is disabled inside fenced code', async () => {
-    const { editorDiv, button } = await mount('```\ncode line\n```', 5, uploader())
-    await select(editorDiv, 8)
+    const { button, select } = await mount(
+      { home: '```\ncode line\n```' },
+      { imageUploader: uploader() },
+    )
+    await select(8)
     expect(button('image').disabled).toBe(true)
-  })
-})
-
-describe('editor toolbar — touch press (selection lost before the click)', () => {
-  const down = (el: HTMLElement): void => {
-    el.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-  }
-  /** What a touch browser may do between the tap and the click. */
-  async function loseSelection(): Promise<void> {
-    window.getSelection()!.removeAllRanges()
-    document.dispatchEvent(new Event('selectionchange'))
-    await vi.advanceTimersByTimeAsync(40)
-  }
-
-  it.each([
-    ['bold', '**alpha** one'],
-    ['underline', '<u>alpha</u> one'],
-    ['list', '- alpha one'],
-  ])('%s still applies to the selection the finger went down on', async (action, firstLine) => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button(action))
-    await loseSelection()
-    expect(button(action).disabled).toBe(false) // never disabled under the finger
-    button(action).click()
-    expect(instance.getContent()).toBe(`${firstLine}\nbeta two\ngamma three`)
-    expect(getSelectionOffsets(editorDiv)).not.toBeNull()
-  })
-
-  it('does not restore a stale selection when the text changed meanwhile', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold'))
-    instance.setContent('something else entirely')
-    await loseSelection()
-    button('bold').click()
-    expect(instance.getContent()).toBe('something else entirely')
-  })
-
-  it('leaves a selection that is still intact alone (the desktop path)', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('italic'))
-    button('italic').click()
-    expect(instance.getContent()).toBe('*alpha* one\nbeta two\ngamma three')
-    const sel = getSelectionOffsets(editorDiv)!
-    expect(instance.getContent().slice(sel.start, sel.end)).toBe('alpha')
-  })
-
-  it('a press with no click is abandoned after the safety timeout', async () => {
-    const { editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold'))
-    await loseSelection()
-    expect(button('bold').disabled).toBe(false) // frozen
-    await vi.advanceTimersByTimeAsync(5100)
-    expect(button('bold').disabled).toBe(true) // caught up with the lost selection
-  })
-
-  it('a long press still applies on release (no early expiry)', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold'))
-    await loseSelection()
-    await vi.advanceTimersByTimeAsync(3000) // held for three seconds
-    button('bold').dispatchEvent(new Event('pointerup', { bubbles: true }))
-    button('bold').click()
-    expect(instance.getContent()).toBe('**alpha** one\nbeta two\ngamma three')
-  })
-
-  it('a release that produces no click (finger slid off) unfreezes quickly', async () => {
-    const { editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold'))
-    await loseSelection()
-    button('bold').dispatchEvent(new Event('pointerup', { bubbles: true }))
-    await vi.advanceTimersByTimeAsync(350)
-    expect(button('bold').disabled).toBe(true)
-  })
-
-  it('pointercancel (a scroll took the gesture) ends the freeze at once', async () => {
-    const { editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold'))
-    await loseSelection()
-    button('bold').dispatchEvent(new Event('pointercancel', { bubbles: true }))
-    expect(button('bold').disabled).toBe(true)
-  })
-
-  it('the Image button restores the selection before opening the picker', async () => {
-    const uploader = vi.fn<ImageUploader>(async () => ({ url: '/media/5' }))
-    const { container, editorDiv, button } = await mount(DOC, 5, uploader)
-    await select(editorDiv, 6, 9)
-    const picker = container.querySelector('.wn-toolbar-file') as HTMLInputElement
-    const open = vi.spyOn(picker, 'click').mockImplementation(() => undefined)
-    down(button('image'))
-    await loseSelection()
-    button('image').click()
-    expect(open).toHaveBeenCalledTimes(1)
-    expect(getSelectionOffsets(editorDiv)).toEqual({ start: 6, end: 9 })
-  })
-
-  it('a press that began with no editor selection restores nothing and ends cleanly', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    window.getSelection()!.removeAllRanges() // selection gone before the finger lands
-    down(button('bold'))
-    button('bold').click()
-    expect(instance.getContent()).toBe(DOC) // nothing to act on, nothing invented
-    await select(editorDiv, 0, 5)
-    button('bold').click()
-    expect(instance.getContent()).toBe('**alpha** one\nbeta two\ngamma three') // not stuck frozen
-  })
-
-  it('does not restore when the page changed meanwhile', async () => {
-    const { instance, editorDiv, container, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold'))
-    instance.navigate('other')
-    await vi.advanceTimersByTimeAsync(20)
-    await loseSelection()
-    button('bold').click()
-    expect(container.querySelector('.wn-editor')!.textContent).not.toContain('**')
-  })
-
-  it('a pointerdown on the group but not on a button is ignored', async () => {
-    const { editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    const group = button('bold').closest('.wn-toolbar-group') as HTMLElement
-    group.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-    await loseSelection()
-    expect(button('bold').disabled).toBe(true) // not frozen: state followed the lost selection
-  })
-
-  it('keyboard activation drops a stale press so it cannot restore an old selection', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold')) // a press that never clicked …
-    await select(editorDiv, 10, 14) // … then the user moves on by other means
-    button('bold').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    button('bold').click()
-    expect(instance.getContent()).toBe('alpha one\n**beta** two\ngamma three')
-  })
-
-  it('destroying the editor mid-press leaves no timer that touches the removed toolbar', async () => {
-    const { instance, editorDiv, button } = await mount(DOC)
-    await select(editorDiv, 0, 5)
-    down(button('bold'))
-    instance.destroy()
-    await vi.advanceTimersByTimeAsync(6000) // would throw if the press timer survived
   })
 })
