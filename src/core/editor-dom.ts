@@ -21,6 +21,10 @@ import { TABLE_CONTROLS_CSS } from './cm6/table-controls'
 const EDITOR_CHROME_CSS = `
 * { box-sizing: border-box; }
 
+/* Native UI (scrollbars, form controls) follows the light/dark palette, as on
+   the reader (layout.ts). */
+:root { color-scheme: light dark; }
+
 .wn-root {
   display: flex;
   flex-direction: column;
