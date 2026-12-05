@@ -118,6 +118,20 @@ describe('editor autosave integration', () => {
     expect(instance.getContent()).toBe('mine')
   })
 
+  it('setContent changes only the differing span: the caret stays, undo restores, no save', async () => {
+    const { saves, instance, view } = await mountEditor({ home: 'alpha beta gamma' })
+    vi.useFakeTimers()
+    view.dispatch({ selection: { anchor: 13 } }) // inside "gamma"
+    instance.setContent('alpha BETA gamma')
+    expect(instance.getContent()).toBe('alpha BETA gamma')
+    // A whole-document replace would have mapped the caret to an edge.
+    expect(view.state.selection.main.head).toBe(13)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(saves).toEqual([])
+    expect(instance.undo()).toBe(true)
+    expect(instance.getContent()).toBe('alpha beta gamma')
+  })
+
   it('Mod-s saves at once and clears the pending debounce', async () => {
     const { saves, type, key } = await mountEditor({ home: 'x' }, { saveDebounceMs: 5000 })
     vi.useFakeTimers()

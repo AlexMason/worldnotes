@@ -27,6 +27,7 @@ import { createPageSessions } from './cm6/page-sessions'
 import { insertImages } from './cm6/images'
 import { formatAction } from './cm6/commands'
 import type { ImageInput } from './editor-image'
+import { minimalChange } from './text-edit'
 import { createEditorToolbar } from './editor-toolbar'
 import { createLinkController } from './editor-link'
 import { wikiLinkBase } from '../shared/slug'
@@ -480,8 +481,10 @@ async function mountEditor(
     getContent: () => view.state.doc.toString(),
 
     setContent(content) {
+      // Minimal change (Decision 9): the caret and decorations outside the
+      // differing span stay put.
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: content },
+        changes: minimalChange(view.state.doc.toString(), content),
         annotations: externalContent.of(true),
       })
     },
