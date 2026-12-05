@@ -3,7 +3,7 @@ issue: 29
 title: Make CodeMirror 6 the only editor (retire the contenteditable editor)
 type: feature
 branch: feature/29-cm6-only-editor
-status: implementing
+status: implemented
 created: 2026-12-04
 mode: automated
 manual_review: local
