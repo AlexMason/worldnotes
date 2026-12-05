@@ -214,7 +214,8 @@ export function nextRowSameColumn(text: string, sel: TextSelection, ctx: Ctx): T
 
 /**
  * Insert a 3-column table (header + one body row) on its own lines after the
- * caret's line (replacing it when blank), caret in the first header cell.
+ * caret's line (replacing it when blank, but keeping it as a separator when
+ * the line above is not blank), caret in the first header cell.
  * Null inside block regions (fences, tables).
  */
 export function insertTable(text: string, sel: TextSelection, ctx: Ctx): TextEdit | null {
@@ -225,8 +226,11 @@ export function insertTable(text: string, sel: TextSelection, ctx: Ctx): TextEdi
   const lineEnd = line + 1 < starts.length ? starts[line + 1]! - 1 : text.length
   const table = `|${BLANK}|${BLANK}|${BLANK}|\n| --- | --- | --- |\n|${BLANK}|${BLANK}|${BLANK}|`
   const blank = text.slice(lineStart, lineEnd).trim() === ''
+  // Directly below a non-blank line (e.g. a table's last row) the header
+  // would join what is above: keep a blank line between.
+  const above = line > 0 ? text.slice(starts[line - 1]!, lineStart - 1) : ''
   const from = blank ? lineStart : lineEnd
-  const before = blank ? '' : '\n'
+  const before = blank && above.trim() === '' ? '' : '\n'
   // A following non-blank line would otherwise be read as a table row.
   const nextLine = line + 1 < starts.length ? text.slice(lineEnd + 1).split('\n', 1)[0]! : ''
   const after = nextLine.trim() === '' ? '' : '\n'

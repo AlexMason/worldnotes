@@ -271,6 +271,20 @@ describe('insertTable', () => {
     })
   })
 
+  it('keeps a blank line above when the line above is not blank', () => {
+    expect(run(insertTable, 'x\n^\ny')).toEqual({
+      doc: 'x\n\n| ^' + blank.slice(2) + '\n\ny',
+      tables: table([2, 4], [3, 3]),
+    })
+  })
+
+  it('stays a separate table on the blank line below a table', () => {
+    expect(run(insertTable, '| a | b |\n| - | - |\n| 1 | 2 |\n^')).toEqual({
+      doc: '| a | b |\n| - | - |\n| 1 | 2 |\n\n| ^' + blank.slice(2),
+      tables: [...table([0, 2], [2, 2]), ...table([4, 6], [3, 3])],
+    })
+  })
+
   it('goes on its own line after a non-blank line', () => {
     expect(run(insertTable, 'te^xt')).toEqual({
       doc: 'text\n| ^' + blank.slice(2),
