@@ -23,8 +23,13 @@ export const CM6_CSS = `
 .wn-cm-host .cm-line.wn-code-block.wn-region-first { margin-top: .5em; padding-top: .6em; border-radius: var(--wn-radius-code, 4px) var(--wn-radius-code, 4px) 0 0; }
 .wn-cm-host .cm-line.wn-code-block.wn-region-last { margin-bottom: .5em; padding-bottom: .6em; border-radius: 0 0 var(--wn-radius-code, 4px) var(--wn-radius-code, 4px); }
 .wn-cm-host .cm-line.wn-table { margin: 0; }
-.wn-cm-host .cm-line.wn-table-row { display: block; }
+/* Table rows: per-cell inline-block marks sized by the plugin's proportional
+   column widths (inline style); cells may shrink while dimmed pipes show. */
+.wn-cm-host .cm-line.wn-table-row { display: flex; flex-wrap: nowrap; }
+.wn-cm-host .cm-line.wn-table-row .wn-table-cell { display: inline-block; box-sizing: border-box; flex: 0 1 auto; min-width: 0; white-space: pre-wrap; }
+.wn-cm-host .cm-line.wn-table-row .wn-table-cell-empty { min-height: 1.5em; }
 .wn-cm-host .cm-line.wn-table-row .wn-punct { display: inline; }
 /* Separator collapses unless the caret is anywhere in the table. */
+.wn-cm-host .cm-line.wn-table-sep-collapsed { height: 0; overflow: hidden; }
 .wn-cm-host .cm-line.wn-table-sep.wn-line-active { font-size: var(--wn-font-size-small, 14px); line-height: 1.5; border-bottom: none; color: var(--wn-color-punct, #a39b8d); }
 `

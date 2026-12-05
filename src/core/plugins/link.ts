@@ -4,6 +4,9 @@ import type {
   EditorContext,
   StaticRenderContext,
   LinkRewriteContext,
+  LinkContext,
+  DecorateContext,
+  DecorationSpan,
 } from '../types'
 import { isSafeHref, classifyLinkTarget } from '../../shared/url-policy'
 import { styleLinkPath, wikiTargetToSlug } from '../../shared/slug'
@@ -12,6 +15,31 @@ import { escapeHTML, escapeAttr } from '../escape'
 
 function isHttpish(url: string): boolean {
   return /^https?:/i.test(url)
+}
+
+type ResolvedLink =
+  | { kind: 'external'; http: boolean }
+  | { kind: 'same-doc' }
+  | { kind: 'internal'; slug: string; cls: string }
+
+/**
+ * The href-safety and target decision for a link URL, shared by
+ * `renderToHTML` and `decorate`. null = the token stays literal source
+ * (unsafe external href, internal target that cannot fold to a slug).
+ */
+function resolveLink(url: string, links: LinkContext): ResolvedLink | null {
+  switch (classifyLinkTarget(url)) {
+    case 'external':
+      return isSafeHref(url) ? { kind: 'external', http: isHttpish(url) } : null
+    case 'same-doc':
+      return { kind: 'same-doc' }
+    case 'internal': {
+      const slug = wikiTargetToSlug(url)
+      return slug === null
+        ? null
+        : { kind: 'internal', slug, cls: wikiLinkClass(url, links.pageExists) }
+    }
+  }
 }
 
 /**
@@ -79,24 +107,44 @@ export const linkPlugin: ContentPlugin = {
     const url = token.groups[1] ?? ''
     const label = escapeHTML(text)
 
-    switch (classifyLinkTarget(url)) {
-      case 'external': {
-        if (!isSafeHref(url)) return escapeHTML(token.raw) // javascript:, data:, //host, …
-        if (isHttpish(url)) {
+    const link = resolveLink(url, context)
+    if (!link) return escapeHTML(token.raw) // javascript:, data:, //host, unfoldable …
+    switch (link.kind) {
+      case 'external':
+        if (link.http) {
           return `<a class="wn-link" href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer nofollow" data-raw="${escapeAttr(token.raw)}">${label}</a>`
         }
         // mailto: etc. — no new-tab, no nofollow
         return `<a class="wn-link" href="${escapeAttr(url)}" rel="noopener noreferrer" data-raw="${escapeAttr(token.raw)}">${label}</a>`
-      }
-      case 'same-doc': {
+      case 'same-doc':
         return `<a class="wn-link" href="${escapeAttr(url)}" data-raw="${escapeAttr(token.raw)}">${label}</a>`
-      }
-      case 'internal': {
-        const slug = wikiTargetToSlug(url)
-        if (slug === null) return escapeHTML(token.raw)
-        return `<a class="${wikiLinkClass(url, context.pageExists)}" href="/${slug}" data-page="${escapeAttr(url)}" data-raw="${escapeAttr(token.raw)}">${label}</a>`
-      }
+      case 'internal':
+        return `<a class="${link.cls}" href="/${link.slug}" data-page="${escapeAttr(url)}" data-raw="${escapeAttr(token.raw)}">${label}</a>`
     }
+  },
+
+  // Editor: `[` and `](url)` hidden, label marked. Internal targets carry the
+  // raw author target as data-page (root semantics, like the reader anchor);
+  // safe external targets carry data-href for Ctrl/Cmd-click.
+  decorate(token: Token, context: DecorateContext): DecorationSpan[] {
+    const text = token.groups[0] ?? ''
+    const url = token.groups[1] ?? ''
+    const link = resolveLink(url, context)
+    if (!link) return [] // literal source
+    let cls = 'wn-link'
+    let attrs: Record<string, string> | undefined
+    if (link.kind === 'external') {
+      attrs = link.http ? { 'data-href': url, target: '_blank' } : { 'data-href': url }
+    } else if (link.kind === 'internal') {
+      cls = link.cls
+      attrs = { 'data-page': url }
+    }
+    const labelEnd = 1 + text.length
+    return [
+      { kind: 'hide', from: 0, to: 1 },
+      { kind: 'mark', from: 1, to: labelEnd, cls, attrs },
+      { kind: 'hide', from: labelEnd, to: token.raw.length },
+    ]
   },
 
   onNavigate(token: Token, context: EditorContext): boolean | void {

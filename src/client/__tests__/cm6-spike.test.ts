@@ -14,7 +14,7 @@ const CFG: EditorShellConfig = {
   autosaveMs: 600_000, // the debounce never fires in-test; navigation flushes explicitly
   searchEnabled: true,
   allPagesEnabled: true,
-  homeSlug: null,
+  homeSlug: 'home',
   siteName: 'WN',
   headerHtml: '<b id="band-h">hdr</b>',
   footerHtml: '',

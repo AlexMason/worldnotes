@@ -1,5 +1,11 @@
-import type { ContentPlugin, Token, EditorContext, StaticRenderContext } from '../types'
-import { withPunct } from './inline'
+import type {
+  ContentPlugin,
+  Token,
+  EditorContext,
+  StaticRenderContext,
+  DecorationSpan,
+} from '../types'
+import { withPunct, wrappedSpans } from './inline'
 
 import { escapeHTML, escapeAttr } from '../escape'
 
@@ -20,5 +26,8 @@ export const strikethroughPlugin: ContentPlugin = {
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     const inner = escapeHTML(token.groups[0] ?? '')
     return `<span class="wn-strikethrough" data-raw="${escapeAttr(token.raw)}"><span class="wn-punct">~~</span>${inner}<span class="wn-punct">~~</span></span>`
+  },
+  decorate(token: Token): DecorationSpan[] {
+    return wrappedSpans(token.raw, '~~', '~~', 'wn-strikethrough')
   },
 }

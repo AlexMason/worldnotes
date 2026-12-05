@@ -160,3 +160,38 @@ describe('images', () => {
     expect(lines()[0]!.textContent).toBe('![alt](https://x.test/a.png)')
   })
 })
+
+describe('live preview widgets and tables', () => {
+  it('collapsed bullet is an aria-hidden • widget', () => {
+    mount('- item\nx').view.dispatch({ selection: { anchor: 8 } })
+    const marker = lines()[0]!.querySelector('.wn-list-item-marker')!
+    expect(marker.textContent).toBe('• ')
+    expect(marker.getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('table rows render width-styled cells, spacer for empty cells, hidden pipes', () => {
+    const e = mount('| aaa | b |\n|---|---|\n| x ||\nafter')
+    e.view.dispatch({ selection: { anchor: e.getText().length } }) // caret outside the table
+    const [head, sep, body] = lines()
+    const cells = Array.from(head!.querySelectorAll<HTMLElement>('.wn-table-cell'))
+    expect(cells.map((c) => c.style.width)).toEqual(['75%', '25%'])
+    expect(head!.textContent).toBe(' aaa  b ')
+    expect(sep!.classList.contains('wn-table-sep-collapsed')).toBe(true)
+    const spacer = body!.querySelector<HTMLElement>('.wn-table-cell-empty')!
+    expect(spacer.style.width).toBe('25%')
+    // Caret in the table: pipes dimmed, separator expanded, spacer kept.
+    e.view.dispatch({ selection: { anchor: 2 } })
+    expect(lines()[0]!.textContent).toBe('| aaa | b |')
+    expect(lines()[1]!.classList.contains('wn-table-sep-collapsed')).toBe(false)
+    expect(lines()[2]!.querySelector('.wn-table-cell-empty')).not.toBeNull()
+  })
+
+  it('relative wiki links resolve against linkContext and get the missing class', () => {
+    mount('[[beta]]\nx', {
+      linkContext: () => ({ linkBase: 'alpha', pageExists: () => false }),
+    }).view.dispatch({ selection: { anchor: 10 } })
+    const link = lines()[0]!.querySelector<HTMLElement>('.wn-wiki-link')!
+    expect(link.dataset.page).toBe('/alpha/beta')
+    expect(link.classList.contains('wn-link-missing')).toBe(true)
+  })
+})

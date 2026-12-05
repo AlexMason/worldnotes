@@ -1,4 +1,11 @@
-import type { ContentPlugin, Token, EditorContext, StaticRenderContext } from '../types'
+import type {
+  ContentPlugin,
+  Token,
+  EditorContext,
+  StaticRenderContext,
+  DecorateContext,
+  DecorationSpan,
+} from '../types'
 import {
   parseListItem,
   indentLine,
@@ -10,6 +17,11 @@ import {
 import { getLineOffset } from '../caret-offset'
 
 import { escapeHTML, escapeAttr } from '../escape'
+
+/** Displayed marker: • for bullets, the typed marker for ordered items. */
+function displayMarker(marker: string): string {
+  return isBulletMarker(marker) ? '•' : marker
+}
 
 function renderListItem(token: Token, context: EditorContext): HTMLElement {
   const indent = token.groups[0] ?? ''
@@ -33,7 +45,7 @@ function renderListItem(token: Token, context: EditorContext): HTMLElement {
   markerSpan.setAttribute('aria-hidden', 'true')
   // D2: bullet markers display •; ordered markers display as typed (D1).
   // Source fidelity lives in the wrapper's data-raw, not in this glyph.
-  markerSpan.textContent = (isBulletMarker(marker) ? '•' : marker) + ' '
+  markerSpan.textContent = displayMarker(marker) + ' '
   wrapper.appendChild(markerSpan)
 
   const contentSpan = document.createElement('span')
@@ -70,13 +82,33 @@ export const listItemPlugin: ContentPlugin = {
     if (indent) {
       html += `<span class="wn-list-item-indent" aria-hidden="true">${escapeHTML(indent)}</span>`
     }
-    // Same display rule as the DOM path: • for bullets, typed marker for
-    // ordered items (single-renderer — one grammar, one display).
-    const displayMarker = isBulletMarker(marker) ? '•' : marker
-    html += `<span class="wn-list-item-marker" aria-hidden="true">${escapeHTML(displayMarker)} </span>`
+    // Same display rule on every surface (single-renderer — one grammar, one display).
+    html += `<span class="wn-list-item-marker" aria-hidden="true">${escapeHTML(displayMarker(marker))} </span>`
     html += `<span class="wn-list-item-content">${inner}</span>`
     html += '</span>'
     return html
+  },
+
+  decorate(token: Token, context: DecorateContext): DecorationSpan[] {
+    const indent = token.groups[0] ?? ''
+    const marker = token.groups[1] ?? '-'
+    const content = token.groups[2] ?? ''
+    const markerTo = indent.length + marker.length + 1 // marker + the single \s
+    const out: DecorationSpan[] = []
+    if (indent) out.push({ kind: 'mark', from: 0, to: indent.length, cls: 'wn-list-item-indent' })
+    const shown = displayMarker(marker)
+    out.push(
+      shown === marker
+        ? { kind: 'mark', from: indent.length, to: markerTo, cls: 'wn-list-item-marker' }
+        : {
+            kind: 'replace',
+            from: indent.length,
+            to: markerTo,
+            widget: { type: 'text', text: `${shown} `, cls: 'wn-list-item-marker' },
+          },
+    )
+    out.push(...context.decorateInline(content, token.raw.length - content.length))
+    return out
   },
 
   onKeydown(event: KeyboardEvent, context: EditorContext): { cursorOffset: number } | false | void {

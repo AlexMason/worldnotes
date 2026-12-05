@@ -4,11 +4,31 @@ import type {
   EditorContext,
   StaticRenderContext,
   LinkRewriteContext,
+  LinkContext,
+  DecorateContext,
+  DecorationSpan,
 } from '../types'
 import { parseWikiLink } from '../navigation'
 import { rewriteWikiTarget, wikiLinkAddress, wikiTargetToSlug } from '../../shared/slug'
 import { wikiLinkClass } from './link-class'
 import { escapeHTML, escapeAttr } from '../escape'
+
+/**
+ * Resolve a wiki-link token against the page it is written on: root-absolute
+ * address, folded slug and class — or null when the target cannot fold (the
+ * token then stays literal source on every surface). Shared by
+ * `renderToHTML` and `decorate` so both surfaces take one decision.
+ */
+function resolveWikiLink(
+  token: Token,
+  links: LinkContext,
+): { display: string; address: string; slug: string; cls: string } | null {
+  const { page, display } = parseWikiLink(token.groups[0] ?? '')
+  const address = wikiLinkAddress(page, links.linkBase)
+  const slug = wikiTargetToSlug(address)
+  if (slug === null) return null
+  return { display, address, slug, cls: wikiLinkClass(address, links.pageExists) }
+}
 
 /**
  * Built-in plugin: wiki-style page links.
@@ -61,11 +81,28 @@ export const wikiLinkPlugin: ContentPlugin = {
   // stay escaped literal source text — same visible outcome as clicking
   // them in the editor would not resolve.
   renderToHTML(token: Token, context: StaticRenderContext): string {
-    const { page, display } = parseWikiLink(token.groups[0] ?? '')
-    const address = wikiLinkAddress(page, context.linkBase)
-    const slug = wikiTargetToSlug(address)
-    if (slug === null) return escapeHTML(token.raw)
-    return `<a class="${wikiLinkClass(address, context.pageExists)}" href="/${slug}" data-page="${escapeAttr(address)}" data-raw="${escapeAttr(token.raw)}">${escapeHTML(display)}</a>`
+    const link = resolveWikiLink(token, context)
+    if (!link) return escapeHTML(token.raw)
+    return `<a class="${link.cls}" href="/${link.slug}" data-page="${escapeAttr(link.address)}" data-raw="${escapeAttr(token.raw)}">${escapeHTML(link.display)}</a>`
+  },
+
+  // Editor: brackets and an explicit target hidden, display text marked with
+  // the same class + root-absolute data-page the reader anchor carries.
+  decorate(token: Token, context: DecorateContext): DecorationSpan[] {
+    const link = resolveWikiLink(token, context)
+    if (!link) return [] // literal source
+    const inner = token.groups[0] ?? ''
+    const end = token.raw.length
+    const attrs = { 'data-page': link.address }
+    const at = inner.lastIndexOf(link.display)
+    if (at < 0) return [{ kind: 'mark', from: 2, to: end - 2, cls: link.cls, attrs }]
+    const from = 2 + at
+    const to = from + link.display.length
+    return [
+      { kind: 'hide', from: 0, to: from },
+      { kind: 'mark', from, to, cls: link.cls, attrs },
+      { kind: 'hide', from: to, to: end },
+    ]
   },
 
   onNavigate(token: Token, context: EditorContext): true {

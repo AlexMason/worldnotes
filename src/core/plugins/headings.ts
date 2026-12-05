@@ -1,4 +1,11 @@
-import type { ContentPlugin, Token, EditorContext, StaticRenderContext } from '../types'
+import type {
+  ContentPlugin,
+  Token,
+  EditorContext,
+  StaticRenderContext,
+  DecorateContext,
+  DecorationSpan,
+} from '../types'
 
 import { escapeHTML } from '../escape'
 
@@ -85,5 +92,15 @@ export const headingsPlugin: ContentPlugin = {
       default:
         return renderHeadingHTML(token, '', 'wn-h1', context)
     }
+  },
+
+  decorate(token: Token, context: DecorateContext): DecorationSpan[] {
+    const content = token.groups[0] ?? ''
+    const prefix = token.raw.length - content.length
+    return [
+      { kind: 'line', from: 0, to: 0, cls: `wn-${token.type}` },
+      { kind: 'hide', from: 0, to: prefix },
+      ...context.decorateInline(content, prefix),
+    ]
   },
 }

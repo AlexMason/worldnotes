@@ -11,7 +11,7 @@ import type { Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import type { Command } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import type { ContentPlugin } from '../types'
+import type { ContentPlugin, LinkContext } from '../types'
 import { buildDocument, regionAt } from '../document'
 import { dedentLine, indentLine, nextMarker, parseListItem } from '../editor-indentation'
 import { livePreview } from './live-preview'
@@ -26,6 +26,8 @@ export interface Cm6EditorOptions {
   onNavigate?(page: string): void
   /** Ctrl/Cmd+S — flush the save immediately. */
   onSave?(): void
+  /** Link state for decorations (relative wiki-link base, page existence); read per rebuild. */
+  linkContext?(): LinkContext
 }
 
 export interface Cm6Editor {
@@ -145,7 +147,7 @@ function linkClicks(preview: LivePreview, onNavigate?: (page: string) => void): 
 
 export function createCm6Editor(parent: HTMLElement, opts: Cm6EditorOptions): Cm6Editor {
   const list = listCommands(opts.plugins)
-  const preview = livePreview(opts.plugins)
+  const preview = livePreview(opts.plugins, () => opts.linkContext?.() ?? {})
   const makeState = (doc: string): EditorState =>
     EditorState.create({
       doc,

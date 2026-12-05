@@ -16,7 +16,7 @@ import { createNotificationSystem } from '../core/notifications'
 import { defaultPlugins } from '../core/plugins/defaults'
 import { createApiPageStore } from './api-page-store'
 import { bindPopstate, createStoreEvents, mountHeaderActions } from './chrome'
-import { slugDisplayName } from '../shared/slug'
+import { slugDisplayName, wikiLinkBase } from '../shared/slug'
 import { pageUrlPath } from '../shared/url-helpers'
 import { composeDocTitle } from '../shared/doc-title'
 import type { EditorShellConfig } from '../shared/dto'
@@ -155,6 +155,7 @@ export function mountCm6Spike(
     onChange: schedule,
     onNavigate: navigateSafe,
     onSave: () => void flush(),
+    linkContext: () => ({ linkBase: wikiLinkBase(currentSlug, cfg.homeSlug) }),
   })
   dom.placeholder.style.display = editor.getText().length ? 'none' : 'block'
 

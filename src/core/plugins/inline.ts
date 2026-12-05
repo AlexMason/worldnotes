@@ -1,4 +1,11 @@
-import type { ContentPlugin, Token, EditorContext, StaticRenderContext } from '../types'
+import type {
+  ContentPlugin,
+  Token,
+  EditorContext,
+  StaticRenderContext,
+  DecorateContext,
+  DecorationSpan,
+} from '../types'
 
 import { escapeHTML } from '../escape'
 
@@ -39,6 +46,25 @@ function withPunctHTML(cls: string, marker: string, inner: string): string {
 }
 
 /**
+ * Editor spans for a token wrapped in literal markers (`**x**`, `<u>x</u>`):
+ * markers hidden, body marked with `cls`. The body is plain text on both
+ * surfaces (no nested inline grammar), matching `withPunctHTML`.
+ */
+export function wrappedSpans(
+  raw: string,
+  open: string,
+  close: string,
+  cls: string,
+): DecorationSpan[] {
+  const end = raw.length
+  return [
+    { kind: 'hide', from: 0, to: open.length },
+    { kind: 'mark', from: open.length, to: end - close.length, cls },
+    { kind: 'hide', from: end - close.length, to: end },
+  ]
+}
+
+/**
  * Built-in plugin: **bold** text.
  * Renders the ** markers as dimmed punctuation flanking styled bold text.
  */
@@ -52,6 +78,9 @@ export const boldPlugin: ContentPlugin = {
   },
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     return withPunctHTML('wn-bold', '**', token.groups[0] ?? '')
+  },
+  decorate(token: Token): DecorationSpan[] {
+    return wrappedSpans(token.raw, '**', '**', 'wn-bold')
   },
 }
 
@@ -69,6 +98,9 @@ export const italicPlugin: ContentPlugin = {
   },
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     return withPunctHTML('wn-italic', '*', token.groups[0] ?? '')
+  },
+  decorate(token: Token): DecorationSpan[] {
+    return wrappedSpans(token.raw, '*', '*', 'wn-italic')
   },
 }
 
@@ -103,6 +135,9 @@ export const inlineCodePlugin: ContentPlugin = {
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     const code = escapeHTML(token.groups[0] ?? '')
     return `<span class="wn-inline-code"><span class="wn-punct">\`</span><span class="wn-code-text">${code}</span><span class="wn-punct">\`</span></span>`
+  },
+  decorate(token: Token): DecorationSpan[] {
+    return wrappedSpans(token.raw, '`', '`', 'wn-inline-code wn-code-text')
   },
 }
 
@@ -142,6 +177,14 @@ export const blockquotePlugin: ContentPlugin = {
     const inner = context.renderInline(contentText)
     return `<span class="wn-blockquote"><span class="wn-punct">&gt; </span><span class="wn-blockquote-text">${inner}</span></span>`
   },
+  decorate(token: Token, context: DecorateContext): DecorationSpan[] {
+    const marker = token.groups[0] ?? ''
+    return [
+      { kind: 'line', from: 0, to: 0, cls: 'wn-blockquote' },
+      { kind: 'hide', from: 0, to: marker.length },
+      ...context.decorateInline(token.groups[1] ?? '', marker.length),
+    ]
+  },
 }
 
 /**
@@ -161,5 +204,9 @@ export const hrPlugin: ContentPlugin = {
   },
   renderToHTML(_token: Token, _ctx: StaticRenderContext): string {
     return '<span class="wn-hr">---</span>'
+  },
+  // Collapsed-only: while editing, the source `---` must read as text.
+  decorate(): DecorationSpan[] {
+    return [{ kind: 'line', from: 0, to: 0, inactiveCls: 'wn-hr' }]
   },
 }

@@ -73,6 +73,9 @@ export interface BlockHelpers {
  * @property wrapperClass  - Class for the generic wrapper div
  * @property lineClass     - Optional per-line class (fence vs content, header
  *                           vs separator vs body row)
+ * @property inactiveLineClass - Optional editor-only per-line class applied
+ *                           while the line is collapsed (table separator
+ *                           zero-height); the reader never uses it
  */
 export interface BlockDef {
   type: string
@@ -86,6 +89,7 @@ export interface BlockDef {
   lineTokenType?: string
   wrapperClass: string
   lineClass?(index: number, state?: unknown): string | undefined
+  inactiveLineClass?(index: number, state?: unknown): string | undefined
 }
 
 /**
@@ -261,6 +265,45 @@ export interface StaticRenderContext extends LinkContext {
   renderInline(text: string): string
 }
 
+// ─── Decorations (editor live preview, DOM-free) ─────────────────────────────
+
+/**
+ * - `line`    — class on the whole line (zero width; the walker anchors it at
+ *               the line start).
+ * - `mark`    — class/attrs on a source range, always visible.
+ * - `hide`    — grammar punctuation: removed while the line is collapsed,
+ *               dimmed (`wn-punct`) while the line is active.
+ * - `replace` — like `hide`, but the collapsed state shows `widget`.
+ * - `widget`  — zero-width widget at `from` (`widget` required).
+ */
+export type SpanKind = 'line' | 'mark' | 'hide' | 'replace' | 'widget'
+
+export type WidgetSpec =
+  | { type: 'text'; text: string; cls: string }
+  | { type: 'image'; src: string; alt: string }
+  | { type: 'cell-spacer'; width: string }
+
+/** One decoration decision for a source range of a token. */
+export interface DecorationSpan {
+  kind: SpanKind
+  /** Relative to the token start (the walker makes it absolute). */
+  from: number
+  to: number
+  cls?: string
+  /** Applied only while the line is collapsed. */
+  inactiveCls?: string
+  /** Applied only while the line is active. */
+  activeCls?: string
+  attrs?: Record<string, string>
+  widget?: WidgetSpec
+}
+
+/** Context every plugin `decorate` receives. */
+export interface DecorateContext extends LinkContext {
+  /** Spans for inline content starting at `at` within the current token. */
+  decorateInline(text: string, at: number): DecorationSpan[]
+}
+
 /**
  * Context for rewriting link SOURCE when pages move (src/core/link-rewrite.ts).
  * The linking page itself may be moving, so its link base is given both
@@ -309,6 +352,12 @@ export interface ContentPlugin extends PluginLifecycle {
   /** Optional multi-line block detectors (see BlockDef). */
   blocks?: BlockDef[]
   render(token: Token, context: EditorContext): HTMLElement | Text
+  /**
+   * Optional: DOM-free editor decorations for a token (offsets relative to
+   * the token start). The ONE editor decision site per token — reuse the same
+   * helpers `renderToHTML` uses (href/src safety, link class).
+   */
+  decorate?(token: Token, context: DecorateContext): DecorationSpan[]
   onNavigate?(token: Token, context: EditorContext): boolean | void
   onUpdate?(): void
   /**

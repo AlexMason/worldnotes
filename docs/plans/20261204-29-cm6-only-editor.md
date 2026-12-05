@@ -165,7 +165,7 @@ Commands: `npm run typecheck`, `npm run lint`, `npm test`, `WN_TEST_PG_URL=postg
 
 ## Steps
 
-- [ ] 1. Plugin `decorate()` contract and walker: add `DecorationSpan`/`WidgetSpec`/`DecorateContext` types and `decorate` on every content plugin (incl. underline, `linkBase`, `wikiLinkClass`, table cells with proportional widths/alignment/spacers); `src/core/decorate.ts` walker with per-document memo; spike `live-preview.ts` consumes it; delete `cm6/grammar-spans.ts`; parity tests extended (underline, tables, `linkBase`, `pageExists`). `render()` still present.
+- [x] 1. Plugin `decorate()` contract and walker: add `DecorationSpan`/`WidgetSpec`/`DecorateContext` types and `decorate` on every content plugin (incl. underline, `linkBase`, `wikiLinkClass`, table cells with proportional widths/alignment/spacers); `src/core/decorate.ts` walker with per-document memo; spike `live-preview.ts` consumes it; delete `cm6/grammar-spans.ts`; parity tests extended (underline, tables, `linkBase`, `pageExists`). `render()` still present.
 - [ ] 2. Pure key commands and shortcut table: `TextEdit`/`TextCommand`/`PluginKeyBinding` + `minimalChange` (`src/core/text-edit.ts`); list Enter/Tab/Shift-Tab as `listItem.keymap`; `plugins/table-ops.ts` + table `keymap` (Tab/Shift-Tab/Enter); move `SHORTCUT_BINDINGS` to `src/core/shortcuts.ts` (add table rows) and point `shortcuts-help.ts` at it; `listItem.onKeydown` deleted so `plugins/defaults` no longer imports `caret-offset`/`editor-keymap`; node-smoke green.
 - [ ] 3. CM6 editing surface: `cm6/view.ts`, `cm6/commands.ts`, `cm6/widgets.ts`, `cm6/page-sessions.ts`, `cm6/theme.ts` into `injectStyles` (no `!important`, theme last), `.wn-editor`/`.wn-placeholder` hooks; worldnotes keymap with overrides, plugin keymaps, format chords, link clicks, paste/drop hooks (callbacks), existence refresh effect; regression tests from the issue (Delete before list, Alt+↑/↓, etc.). Spike surface switches to these modules.
 - [ ] 4. Table controls: `cm6/table-controls.ts` (+/− row/column widgets while the caret is in a table, aria labels, touch targets, disabled states) and table CSS for cells/gutter/controls; tests.
@@ -185,6 +185,10 @@ Commands: `npm run typecheck`, `npm run lint`, `npm test`, `WN_TEST_PG_URL=postg
 - *Accepted:* Proportional table widths are editor-only; the reader keeps its flex layout (sanctioned divergence, documented in theming.md).
 
 ## Implementation notes
+
+- 2026-12-04 (step 1, minor): verbatim region lines (the table separator) never reach `decorate`, so the collapsed-separator class is carried by a new optional, editor-only `BlockDef.inactiveLineClass` that the walker applies, instead of a `line` span from the plugin. The reader ignores it.
+- 2026-12-04 (step 1, minor): the cell-spacer widget is used only for zero-length cells (`||`); whitespace-only cells keep a width-styled mark so the caret can sit inside them.
+- 2026-12-04 (step 1, minor): the column width floor fixes floored columns at 8% and splits the remainder proportionally (plain renormalising pushed floored columns back under 8%); 13+ columns fall back to equal widths.
 
 ## Review
 
