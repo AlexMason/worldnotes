@@ -232,6 +232,30 @@ describe('cell navigation', () => {
     })
   })
 
+  it('nextRowSameColumn on a blank last row ends the table with an empty line', () => {
+    expect(run(nextRowSameColumn, '| a | b |\n| - | - |\n| c | d |\n|  | ^ |')).toEqual({
+      doc: '| a | b |\n| - | - |\n| c | d |\n^',
+      tables: table([0, 2], [2, 2]),
+    })
+    expect(run(nextRowSameColumn, '| a | b |\n| - | - |\n| ^  |   |\n\nmore text')).toEqual({
+      doc: '| a | b |\n| - | - |\n^\n\nmore text',
+      tables: table([0, 1], [2]),
+    })
+    expect(run(nextRowSameColumn, P + '\n|  | ^ |')).toEqual({
+      doc: P + '\n^',
+      tables: table([0, 2], [2, 2]),
+    })
+    // A blank middle row still moves down; the header never leaves the table.
+    expect(run(nextRowSameColumn, '| a | b |\n| - | - |\n| ^ |  |\n| c | d |')).toEqual({
+      doc: '| a | b |\n| - | - |\n|  |  |\n| ^c | d |',
+      tables: table([0, 3], [2, 2, 2]),
+    })
+    expect(run(nextRowSameColumn, '|  ^ |  |\n| - | - |')).toEqual({
+      doc: '|   |  |\n| - | - |\n| ^ |  |',
+      tables: table([0, 2], [2, 2]),
+    })
+  })
+
   it('all commands return null outside a table and inside a fence', () => {
     const fenced = '```\n| a^ | b |\n| - | - |\n```'
     for (const op of [nextCell, prevCell, nextRowSameColumn]) {

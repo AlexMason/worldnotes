@@ -81,7 +81,8 @@ export const SHORTCUT_BINDINGS: ShortcutBinding[] = [
   {
     group: 'Tables',
     keys: 'Enter',
-    action: 'Same column in the next row (adds a row at the end)',
+    action:
+      'Same column in the next row (adds a row at the end; an empty last row leaves the table)',
     bindings: ['Enter'],
   },
   { group: 'Document', keys: 'Ctrl+Z', action: 'Undo', bindings: ['Mod-z'] },

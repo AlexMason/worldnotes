@@ -213,14 +213,20 @@ export function prevCell(text: string, sel: TextSelection, ctx: Ctx): TextEdit |
   return rewrite(text, t, t.rows, prev, t.rows[prev]!.cells.length - 1)
 }
 
-/** Same column in the next row; the last row appends a row. */
+/**
+ * Same column in the next row; the last row appends a row — unless it is a
+ * blank body row, which becomes an empty line that ends the table.
+ */
 export function nextRowSameColumn(text: string, sel: TextSelection, ctx: Ctx): TextEdit | null {
   const t = tableAt(text, sel, ctx)
   if (!t) return null
   const next = t.row === 0 ? SEP + 1 : t.row + 1
-  return next < t.rows.length
-    ? rewrite(text, t, t.rows, next, t.col)
-    : withRow(text, t, next, t.col)
+  if (next < t.rows.length) return rewrite(text, t, t.rows, next, t.col)
+  if (t.row > SEP && t.rows[t.row]!.cells.every((c) => c.trim() === '')) {
+    const from = text.lastIndexOf('\n', t.to - 1) + 1
+    return { from, to: t.to, insert: '', selection: { anchor: from, head: from } }
+  }
+  return withRow(text, t, next, t.col)
 }
 
 /**
