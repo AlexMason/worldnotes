@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { buildDocument } from '../document'
 import { defaultPlugins } from '../plugins/defaults'
-import { tablePlugin } from '../plugins/table'
+import { splitRow, tablePlugin } from '../plugins/table'
 import {
   deleteColumn,
   deleteRow,
@@ -34,8 +34,7 @@ function tables(text: string): Shape[] {
       for (let l = b.startLine; l <= b.endLine; l++) {
         const tok = doc.lines[l]![0]!
         if (tok.type !== 'table-row') continue // the separator is verbatim
-        const meta = tok.meta as { cellStart: number; outerEnd: boolean }
-        cells.push(tok.raw.split('|').length - meta.cellStart - (meta.outerEnd ? 1 : 0))
+        cells.push(splitRow(tok.raw).cells.length)
       }
       return { lines: [b.startLine, b.endLine], cells }
     })

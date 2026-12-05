@@ -45,10 +45,6 @@ interface TableState {
 
 interface RowMeta {
   alignments: Align[]
-  /** Original segment index where column 0 lives (1 when a leading outer pipe). */
-  cellStart: number
-  /** True when the row ended in a pipe (trailing outer segment). */
-  outerEnd: boolean
   /** Column count of the table (alignment lookup bound). */
   columns: number
   /** Editor column widths, shared by every row of the table. */
@@ -83,9 +79,9 @@ function columnWidths(
   const longest = new Array<number>(columns).fill(1)
   for (let i = start; i <= end; i++) {
     if (i === sepIndex) continue
-    const { segs } = stripOuter(lines[i])
-    for (let c = 0; c < columns && c < segs.length; c++) {
-      longest[c] = Math.max(longest[c]!, segs[c]!.trim().length)
+    const { cells } = splitRow(lines[i])
+    for (let c = 0; c < columns && c < cells.length; c++) {
+      longest[c] = Math.max(longest[c]!, cells[c]!.trim().length)
     }
   }
   const pinned = new Set<number>()
@@ -123,20 +119,35 @@ function parseAlign(cell: string): Align {
   return null
 }
 
-/** One optional leading + trailing pipe stripped (GFM outer-pipe rule). */
-function stripOuter(line: string): { segs: string[]; cellStart: number; outerEnd: boolean } {
-  const segs = line.split('|')
-  let cellStart = 0
-  let outerEnd = false
-  if (segs.length > 1 && segs[0]!.trim() === '') {
-    segs.shift()
-    cellStart = 1
+/** A pipe-table row split on '|' under the GFM outer-pipe rule. */
+export interface RowSplit {
+  /** Cell texts, outer segments excluded. */
+  cells: string[]
+  /** Line offset of each cell's first character. */
+  offsets: number[]
+  /** Leading outer segment (before the first pipe), null without one. */
+  lead: string | null
+  /** Trailing outer segment (after the last pipe), null without one. */
+  trail: string | null
+}
+
+/**
+ * THE row splitter: one optional leading + trailing whitespace-only segment
+ * is an outer pipe edge, the rest are cells. Block detection, rendering,
+ * table ops and the editor's table controls all read rows through it, so
+ * they can never disagree on where a cell starts.
+ */
+export function splitRow(line: string): RowSplit {
+  const cells = line.split('|')
+  const lead = cells.length > 1 && cells[0]!.trim() === '' ? cells.shift()! : null
+  const trail = cells.length > 1 && cells[cells.length - 1]!.trim() === '' ? cells.pop()! : null
+  const offsets: number[] = []
+  let at = lead === null ? 0 : lead.length + 1
+  for (const cell of cells) {
+    offsets.push(at)
+    at += cell.length + 1
   }
-  if (segs.length > 1 && segs[segs.length - 1]!.trim() === '') {
-    segs.pop()
-    outerEnd = true
-  }
-  return { segs, cellStart, outerEnd }
+  return { cells, offsets, lead, trail }
 }
 
 const tableDef: BlockDef = {
@@ -148,12 +159,12 @@ const tableDef: BlockDef = {
     const sep = lines[start + 1]
     if (sep === undefined || !header.includes('|') || !sep.includes('|')) return null
 
-    const h = stripOuter(header)
-    const s = stripOuter(sep)
-    if (s.segs.length < 1 || h.segs.length !== s.segs.length) return null
+    const h = splitRow(header)
+    const s = splitRow(sep)
+    if (h.cells.length !== s.cells.length) return null
 
     const alignments: Align[] = []
-    for (const cell of s.segs) {
+    for (const cell of s.cells) {
       if (!SEP_CELL.test(cell.trim())) return null
       alignments.push(parseAlign(cell))
     }
@@ -185,11 +196,8 @@ const tableDef: BlockDef = {
   parseLine(index: number, state?: unknown): Token[] {
     const s = state as TableState
     const line = s.lines[index]
-    const { cellStart, outerEnd } = stripOuter(line)
     const meta: RowMeta = {
       alignments: s.alignments,
-      cellStart,
-      outerEnd,
       columns: s.alignments.length,
       widths: s.widths,
     }
@@ -217,7 +225,7 @@ interface RowSegment {
   text: string
   /** Offset of the segment within the row (pipes sit at `from - 1`). */
   from: number
-  /** Outer empty segment of a leading/trailing pipe (wn-table-edge). */
+  /** Outer segment of a leading/trailing pipe (wn-table-edge). */
   outer: boolean
   col: number
   /** Cell class list (`wn-table-cell` + alignment). */
@@ -225,23 +233,24 @@ interface RowSegment {
 }
 
 /**
- * The row's segments, split on '|' — `segs.join('|')` is the source line BY
- * CONSTRUCTION, ragged rows included. One cell/edge/alignment decision site
- * for the reader (`renderToHTML`: edges as invisible wn-table-edge spans,
- * pipes as wn-punct) and the editor (`decorate`).
+ * The row's segments — outer edges and cells in source order, so joining
+ * their texts with '|' is the source line BY CONSTRUCTION, ragged rows
+ * included. One cell/edge/alignment decision site for the reader
+ * (`renderToHTML`: edges as invisible wn-table-edge spans, pipes as
+ * wn-punct) and the editor (`decorate`).
  */
 function rowSegments(raw: string, meta: RowMeta): RowSegment[] {
-  const segs = raw.split('|')
-  const last = segs.length - 1
-  let from = 0
-  return segs.map((text, i) => {
-    const outer = (i === 0 && meta.cellStart === 1) || (i === last && meta.outerEnd && last > 0)
-    const col = i - meta.cellStart
-    const align = col >= 0 && col < meta.columns ? meta.alignments[col] : null
-    const seg = { text, from, outer, col, cls: alignClasses(align ?? null) }
-    from += text.length + 1
-    return seg
+  const { cells, offsets, lead, trail } = splitRow(raw)
+  const out: RowSegment[] = []
+  if (lead !== null) out.push({ text: lead, from: 0, outer: true, col: -1, cls: '' })
+  cells.forEach((text, col) => {
+    const align = col < meta.columns ? (meta.alignments[col] ?? null) : null
+    out.push({ text, from: offsets[col]!, outer: false, col, cls: alignClasses(align) })
   })
+  if (trail !== null) {
+    out.push({ text: trail, from: raw.length - trail.length, outer: true, col: -1, cls: '' })
+  }
+  return out
 }
 
 function alignClasses(align: Align): string {

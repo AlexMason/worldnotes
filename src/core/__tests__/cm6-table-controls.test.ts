@@ -4,8 +4,9 @@
 // disabled states and the edits the buttons dispatch.
 
 import { describe, it, expect, afterEach } from 'vitest'
-import { EditorState, StateEffect, Transaction } from '@codemirror/state'
+import { EditorState } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
+import { history, undo } from '@codemirror/commands'
 import { Decoration, EditorView } from '@codemirror/view'
 import { tableControls } from '../cm6/table-controls'
 import { defaultPlugins } from '../plugins/defaults'
@@ -208,16 +209,15 @@ describe('clicking controls', () => {
     expect(docWithCaret()).toBe('| a |\n| --- |\n| ^c |\n| e |')
   })
 
-  it('dispatches one undoable input.table transaction', () => {
-    mount(TABLE.replace('| c', '| c^'))
-    const events: (string | undefined)[] = []
-    const spy = EditorView.updateListener.of((u) => {
-      for (const tr of u.transactions)
-        if (tr.docChanged) events.push(tr.annotation(Transaction.userEvent))
-    })
-    view!.dispatch({ effects: StateEffect.appendConfig.of(spy) })
-    button('Delete row 2').click()
-    expect(events).toEqual(['input.table'])
+  it('one undo restores the document after a control edit', () => {
+    mount(TABLE.replace('| c', '| c^'), [history()])
+    button('Insert column after column 1').click()
+    expect(view!.state.doc.toString()).not.toBe(TABLE)
+    // happy-dom fires `selectionchange` synchronously while a focused view
+    // writes its DOM selection (browsers queue it); undo unfocused.
+    view!.contentDOM.blur()
+    expect(undo(view!)).toBe(true)
+    expect(view!.state.doc.toString()).toBe(TABLE)
   })
 
   it('mousedown keeps focus in the editor', () => {

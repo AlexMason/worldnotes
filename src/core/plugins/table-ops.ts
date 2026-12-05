@@ -10,23 +10,23 @@
 
 import type { TextCommand, TextEdit, TextSelection } from '../types'
 import { blockAtLine, lineAt, lineStarts, minimalChange } from '../text-edit'
+import { splitRow } from './table'
+import type { RowSplit } from './table'
 
 type Ctx = Parameters<TextCommand>[2]
 
-interface Row {
-  /** Leading outer segment (text before the first pipe), null without one. */
-  lead: string | null
-  cells: string[]
-  /** Trailing outer segment (text after the last pipe), null without one. */
-  trail: string | null
-}
+/** A row being rebuilt: cell texts plus its outer segments (null without). */
+type Row = Pick<RowSplit, 'lead' | 'cells' | 'trail'>
 
-interface Table {
+/** A table region as table ops and the editor's table controls see it. */
+export interface Table {
   /** Absolute offset of the header line start. */
   from: number
   /** Absolute offset of the last row's end. */
   to: number
-  rows: Row[]
+  /** Every row as split by `splitRow`, separator included. */
+  rows: RowSplit[]
+  /** Header cell count. */
   columns: number
   /** Row (0 header, 1 separator) and column under the caret. */
   row: number
@@ -37,13 +37,6 @@ interface Table {
 const SEP = 1
 /** Blank cell body: the caret sits after the first space. */
 const BLANK = '  '
-
-function parseRow(line: string): Row {
-  const cells = line.split('|')
-  const lead = cells.length > 1 && cells[0]!.trim() === '' ? cells.shift()! : null
-  const trail = cells.length > 1 && cells[cells.length - 1]!.trim() === '' ? cells.pop()! : null
-  return { lead, cells, trail }
-}
 
 function rowText(r: Row): string {
   return (
@@ -63,8 +56,12 @@ function cellOffset(r: Row, col: number): number {
   return off + (lead === -1 ? Math.min(1, cell.length) : lead)
 }
 
-/** The table under the selection head, or null outside a table region. */
-function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | null {
+/**
+ * The table under the selection head, or null outside a table region. The
+ * caret's column follows the pipe rule shared with the controls: a pipe
+ * belongs to the cell on its left.
+ */
+export function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | null {
   const starts = lineStarts(text)
   const line = lineAt(starts, sel.head)
   // Every table row holds a pipe: skip the block pass everywhere else.
@@ -75,11 +72,11 @@ function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | null {
   if (!region || region.type !== 'table') return null
   const from = starts[region.startLine]!
   const to = region.endLine + 1 < starts.length ? starts[region.endLine + 1]! - 1 : text.length
-  const rows = text.slice(from, to).split('\n').map(parseRow)
+  const rows = text.slice(from, to).split('\n').map(splitRow)
   const r = rows[line - region.startLine]!
-  let p = sel.head - starts[line]! - (r.lead === null ? 0 : r.lead.length + 1)
+  const p = sel.head - starts[line]!
   let col = 0
-  while (col < r.cells.length - 1 && p > r.cells[col]!.length) p -= r.cells[col++]!.length + 1
+  while (col < r.cells.length - 1 && p > r.offsets[col]! + r.cells[col]!.length) col++
   return { from, to, rows, columns: rows[0]!.cells.length, row: line - region.startLine, col }
 }
 
@@ -91,7 +88,7 @@ function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | null {
 function keepShape(rows: Row[]): Row[] {
   const stable = (r: Row): boolean => {
     const line = rowText(r)
-    return line.includes('|') && parseRow(line).cells.length === r.cells.length
+    return line.includes('|') && splitRow(line).cells.length === r.cells.length
   }
   if (rows.every(stable)) return rows
   return rows.map((r) => ({ lead: r.lead ?? '', cells: r.cells, trail: r.trail ?? '' }))
@@ -122,7 +119,7 @@ function blankRow(columns: number): Row {
 }
 
 function withRow(text: string, t: Table, at: number, col: number): TextEdit {
-  const rows = t.rows.slice()
+  const rows: Row[] = t.rows.slice()
   rows.splice(at, 0, blankRow(t.columns))
   return rewrite(text, t, rows, at, col)
 }
@@ -162,7 +159,7 @@ export function insertColumn(
   const rows = t.rows.map((r, k) => {
     const cells = r.cells.slice()
     cells.splice(Math.min(at, cells.length), 0, k === SEP ? dashes : BLANK)
-    return { ...r, cells }
+    return { lead: r.lead, cells, trail: r.trail }
   })
   return rewrite(text, t, rows, t.row === SEP ? 0 : t.row, at)
 }
@@ -179,7 +176,7 @@ export function deleteColumn(
   const rows = t.rows.map((r) => {
     if (col >= r.cells.length) return r
     const cells = r.cells.filter((_, k) => k !== col)
-    return { ...r, cells: cells.length === 0 ? [''] : cells }
+    return { lead: r.lead, cells: cells.length === 0 ? [''] : cells, trail: r.trail }
   })
   return rewrite(text, t, rows, t.row === SEP ? 0 : t.row, Math.min(col, t.columns - 2))
 }

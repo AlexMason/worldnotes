@@ -10,8 +10,9 @@ import type { Extension, Range } from '@codemirror/state'
 import { Decoration, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
 import type { ContentPlugin, TextEdit, TextSelection } from '../types'
-import { cachedDocument } from '../document'
-import { deleteColumn, deleteRow, insertColumn, insertRow } from '../plugins/table-ops'
+import { deleteColumn, deleteRow, insertColumn, insertRow, tableAt } from '../plugins/table-ops'
+import type { Table } from '../plugins/table-ops'
+import { applyTextEdit } from './commands'
 
 type ControlKind = 'row-add' | 'row-del' | 'col-add' | 'col-del'
 
@@ -39,24 +40,18 @@ interface Control {
   place: string
 }
 
-/** Run a control's op against the current state; false when it is refused. */
+/** Run a control's op against the current state; a refused op does nothing. */
 function runControl(
   view: EditorView,
   kind: ControlKind,
   index: number,
   plugins: ContentPlugin[],
-): boolean {
+): void {
   const { anchor, head } = view.state.selection.main
   const edit = OPS[kind](view.state.doc.toString(), { anchor, head }, { plugins }, index)
-  if (!edit) return false
-  view.dispatch({
-    changes: { from: edit.from, to: edit.to, insert: edit.insert },
-    selection: edit.selection,
-    userEvent: 'input.table',
-    scrollIntoView: true,
-  })
+  if (!edit) return
+  applyTextEdit(view, edit, 'input.table')
   view.focus()
-  return true
 }
 
 class ControlWidget extends WidgetType {
@@ -104,30 +99,6 @@ class ControlWidget extends WidgetType {
   }
 }
 
-/** Cell ranges of a row line (line-relative), split exactly like table-ops. */
-function cellRanges(line: string): { from: number; to: number }[] {
-  const segs = line.split('|')
-  let first = 0
-  let last = segs.length - 1
-  if (segs.length > 1 && segs[0]!.trim() === '') first = 1
-  if (last - first + 1 > 1 && segs[last]!.trim() === '') last--
-  const out: { from: number; to: number }[] = []
-  let pos = 0
-  segs.forEach((seg, i) => {
-    if (i >= first && i <= last) out.push({ from: pos, to: pos + seg.length })
-    pos += seg.length + 1
-  })
-  return out
-}
-
-/** Column under line-relative offset `p`, with table-ops' boundary rule. */
-function columnAt(line: string, p: number): number {
-  const cells = cellRanges(line)
-  let col = 0
-  while (col < cells.length - 1 && p > cells[col]!.to) col++
-  return col
-}
-
 /** Human row number: header is row 1, body row k (table row index k) is row k. */
 const rowNumber = (k: number): number => (k <= 1 ? 1 : k)
 
@@ -142,6 +113,85 @@ function widget(
   return Decoration.widget({ widget: new ControlWidget(c, plugins), side }).range(pos)
 }
 
+/** True when the control's op would be refused for the current state. */
+type Refused = (kind: ControlKind, index: number) => boolean
+
+/**
+ * Row "+" on every row boundary (the top edge of body row k inserts there;
+ * the last one sits on the bottom edge of the last row and appends) and "−"
+ * for the caret's row. `lineFrom[k]` is table row k's line start.
+ */
+function rowControls(
+  t: Table,
+  lineFrom: number[],
+  refused: Refused,
+  plugins: ContentPlugin[],
+): Range<Decoration>[] {
+  const out: Range<Decoration>[] = []
+  const rowCount = t.rows.length
+  for (let k = 2; k <= rowCount; k++) {
+    const after = k === rowCount
+    const control: Control = {
+      kind: 'row-add',
+      index: k,
+      label: `Insert row below row ${rowNumber(k - 1)}`,
+      disabled: false,
+      place: after ? 'wn-table-ctl-after' : '',
+    }
+    out.push(widget(control, plugins, lineFrom[after ? rowCount - 1 : k]!, -2))
+  }
+  const del: Control = {
+    kind: 'row-del',
+    index: t.row,
+    label: `Delete row ${rowNumber(t.row)}`,
+    disabled: refused('row-del', t.row),
+    place: '',
+  }
+  out.push(widget(del, plugins, lineFrom[t.row]!, -1))
+  return out
+}
+
+/**
+ * Column "+" on every column boundary and "−" for the caret's column, on
+ * the header line starting at `headerFrom`. They live strictly INSIDE a
+ * header cell (a widget at a mark's edge renders outside it), so CSS can
+ * position them against the cell box.
+ */
+function columnControls(
+  t: Table,
+  headerFrom: number,
+  refused: Refused,
+  plugins: ContentPlugin[],
+): Range<Decoration>[] {
+  const { cells, offsets } = t.rows[0]!
+  const inside = (c: number): number | null =>
+    c < cells.length && cells[c]!.length >= 2 ? headerFrom + offsets[c]! + 1 : null
+  const out: Range<Decoration>[] = []
+  for (let k = 0; k <= cells.length; k++) {
+    const own = inside(k)
+    const prev = k > 0 ? inside(k - 1) : null
+    const edge = k < cells.length ? offsets[k]! : offsets[k - 1]! + cells[k - 1]!.length
+    const control: Control = {
+      kind: 'col-add',
+      index: k,
+      label: k === 0 ? 'Insert column before column 1' : `Insert column after column ${k}`,
+      disabled: false,
+      place: own === null && prev !== null ? 'wn-table-ctl-end' : '',
+    }
+    out.push(widget(control, plugins, own ?? prev ?? headerFrom + edge, 1))
+  }
+  const col = Math.min(t.col, cells.length - 1)
+  const del: Control = {
+    kind: 'col-del',
+    index: col,
+    label: `Delete column ${col + 1}`,
+    disabled: refused('col-del', col),
+    place: '',
+  }
+  out.push(widget(del, plugins, inside(col) ?? headerFrom + offsets[col]!, 2))
+  return out
+}
+
 interface Built {
   deco: DecorationSet
   /** Identity of what the decorations depend on, to skip selection-only rebuilds. */
@@ -153,108 +203,25 @@ const NONE: Built = { deco: Decoration.none, key: '' }
 function build(view: EditorView, plugins: ContentPlugin[], prevKey: string): Built | null {
   const { state } = view
   const sel = state.selection.main
-  const caretLine = state.doc.lineAt(sel.head)
   // Every table line holds a pipe: skip the block pass everywhere else.
-  if (!caretLine.text.includes('|')) return NONE
-  const lineIdx = caretLine.number - 1
+  if (!state.doc.lineAt(sel.head).text.includes('|')) return NONE
   const text = state.doc.toString()
-  const region = cachedDocument(text, plugins).blocks.find(
-    (b) => b.type === 'table' && lineIdx >= b.startLine && lineIdx <= b.endLine,
-  )
-  if (!region) return NONE
-
-  const header = state.doc.line(region.startLine + 1)
-  const cells = cellRanges(header.text)
-  const rowCount = region.endLine - region.startLine + 1
-  const row = lineIdx - region.startLine
-  const col = columnAt(caretLine.text, sel.head - caretLine.from)
-  const key = `${region.startLine}:${row}:${col}:${sel.anchor === sel.head}`
+  const selection = { anchor: sel.anchor, head: sel.head }
+  // The SAME table lookup the ops use, so labels and edits never disagree.
+  const t = tableAt(text, selection, { plugins })
+  if (!t) return NONE
+  const key = `${t.from}:${t.row}:${t.col}:${sel.anchor === sel.head}`
   // `null`: nothing the controls depend on changed (caller keeps its set).
   if (key === prevKey) return null
 
-  const selection = { anchor: sel.anchor, head: sel.head }
-  const refused = (kind: ControlKind, index: number): boolean =>
-    OPS[kind](text, selection, { plugins }, index) === null
-  const lineStart = (k: number): number => state.doc.line(region.startLine + k + 1).from
-  const ranges: Range<Decoration>[] = []
-
-  for (let k = 0; k < rowCount; k++) ranges.push(hasControlsLine.range(lineStart(k)))
-
-  // Row "+": the top edge of body row k inserts there; the last one sits on
-  // the bottom edge of the last row (appends).
-  for (let k = 2; k <= rowCount; k++) {
-    const after = k === rowCount
-    ranges.push(
-      widget(
-        {
-          kind: 'row-add',
-          index: k,
-          label: `Insert row below row ${rowNumber(k - 1)}`,
-          disabled: false,
-          place: after ? 'wn-table-ctl-after' : '',
-        },
-        plugins,
-        lineStart(after ? rowCount - 1 : k),
-        -2,
-      ),
-    )
-  }
-  ranges.push(
-    widget(
-      {
-        kind: 'row-del',
-        index: row,
-        label: `Delete row ${rowNumber(row)}`,
-        disabled: refused('row-del', row),
-        place: '',
-      },
-      plugins,
-      caretLine.from,
-      -1,
-    ),
-  )
-
-  // Column controls live strictly INSIDE a header cell (a widget at a mark's
-  // edge renders outside it), so CSS can position them against the cell box.
-  const inside = (c: number): number | null => {
-    const cell = cells[c]
-    return cell && cell.to - cell.from >= 2 ? header.from + cell.from + 1 : null
-  }
-  for (let k = 0; k <= cells.length; k++) {
-    const own = inside(k)
-    const prev = k > 0 ? inside(k - 1) : null
-    const pos = own ?? prev ?? header.from + (k < cells.length ? cells[k]!.from : cells[k - 1]!.to)
-    ranges.push(
-      widget(
-        {
-          kind: 'col-add',
-          index: k,
-          label: k === 0 ? 'Insert column before column 1' : `Insert column after column ${k}`,
-          disabled: false,
-          place: own === null && prev !== null ? 'wn-table-ctl-end' : '',
-        },
-        plugins,
-        pos,
-        1,
-      ),
-    )
-  }
-  const headerCol = Math.min(col, cells.length - 1)
-  ranges.push(
-    widget(
-      {
-        kind: 'col-del',
-        index: headerCol,
-        label: `Delete column ${headerCol + 1}`,
-        disabled: refused('col-del', headerCol),
-        place: '',
-      },
-      plugins,
-      inside(headerCol) ?? header.from + cells[headerCol]!.from,
-      2,
-    ),
-  )
-
+  const refused: Refused = (kind, index) => OPS[kind](text, selection, { plugins }, index) === null
+  const first = state.doc.lineAt(t.from).number
+  const lineFrom = t.rows.map((_, k) => state.doc.line(first + k).from)
+  const ranges = [
+    ...lineFrom.map((from) => hasControlsLine.range(from)),
+    ...rowControls(t, lineFrom, refused, plugins),
+    ...columnControls(t, lineFrom[0]!, refused, plugins),
+  ]
   return { deco: Decoration.set(ranges, true), key }
 }
 
