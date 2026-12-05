@@ -34,8 +34,15 @@ import { createLinkController } from './editor-link'
 import { classifyLinkTarget, isSafeHref } from '../shared/url-policy'
 import { wikiLinkBase } from '../shared/slug'
 
+/** The legacy instance keeps its contenteditable test hooks until step 7. */
+export interface LegacyEditorInstance extends EditorInstance {
+  insertText(text: string): void
+  deleteForward(): void
+  deleteBackward(): void
+}
+
 export interface EditorLifecycleAPI {
-  mount(): Promise<EditorInstance>
+  mount(): Promise<LegacyEditorInstance>
 }
 
 /** What a copy/cut puts on the clipboard, and the buffer range a cut removes. */
@@ -57,7 +64,7 @@ export function createEditorLifecycle(
   options: EditorOptions,
   notifications: NotificationSystem,
 ): EditorLifecycleAPI {
-  async function mount(): Promise<EditorInstance> {
+  async function mount(): Promise<LegacyEditorInstance> {
     const saveDebounce = options.saveDebounceMs ?? 600
     const buffers = state.getPageBuffers()
 
@@ -134,11 +141,21 @@ export function createEditorLifecycle(
     const mover = createPageMover({
       state,
       pageStore,
-      render,
       notifications,
       options,
       flushSaves,
       retargetSave,
+      renameSession: (from, to) => buffers.renamePage(from, to),
+      dropSession: (slug) => buffers.dropPage(slug),
+      textOf: (slug) => (buffers.hasPage(slug) ? buffers.getPageText(slug) : undefined),
+      reloadSession(slug, text) {
+        buffers.setPageText(slug, text)
+        buffers.clearHistory(slug)
+      },
+      refresh() {
+        render.render(true)
+        render.renderBreadcrumb()
+      },
     })
     if (mover.canMove()) render.setMoveHandler((to) => mover.movePage(to))
 

@@ -5,11 +5,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { createPageMover } from '../editor-page-move'
 import { createEditorState } from '../editor-state'
-import { createPageBuffers } from '../page-buffers'
+import { createPageSessions } from '../cm6/page-sessions'
+import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
+import { history, undoDepth } from '@codemirror/commands'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
 import type { EditorOptions, PageMoveResult, PageStore } from '../types'
-import type { EditorRenderAPI } from '../editor-render'
 import type { NotificationSystem } from '../notifications'
 
 function setup(opts: {
@@ -24,17 +26,20 @@ function setup(opts: {
     homeSlug: 'home',
     onPageMoved: opts.onPageMoved,
   }
-  const buffers = createPageBuffers()
-  const state = createEditorState(options, buffers)
-  const events: string[] = []
-  const render: EditorRenderAPI = {
-    render: vi.fn(() => events.push('render')),
-    renderBreadcrumb: vi.fn(() => events.push('breadcrumb')),
-    checkSelectChange: () => false,
-    setMoveHandler: vi.fn(),
-    openMoveField: vi.fn(),
-    refreshTitles: vi.fn(),
+  const state = createEditorState(options)
+  const sessions = createPageSessions((doc) => EditorState.create({ doc, extensions: history() }))
+  /** Session text helpers: `edit` appends an undoable change. */
+  const buffers = {
+    seed: (slug: string, text: string): void => void sessions.fresh(slug, text),
+    edit(slug: string, text: string): void {
+      const s = sessions.get(slug)!
+      sessions.set(slug, s.update({ changes: { from: 0, to: s.doc.length, insert: text } }).state)
+    },
+    text: (slug: string): string | undefined => sessions.get(slug)?.doc.toString(),
+    canUndo: (slug: string): boolean => undoDepth(sessions.get(slug)!) > 0,
   }
+  const events: string[] = []
+  const refresh = vi.fn(() => events.push('refresh'))
   const notify = vi.fn(() => 'id')
   const notifications = {
     notify,
@@ -49,13 +54,17 @@ function setup(opts: {
   const mover = createPageMover({
     state,
     pageStore,
-    render,
     notifications,
     options,
     flushSaves: opts.flushSaves ?? (async () => true),
     retargetSave: vi.fn(),
+    renameSession: (from, to) => sessions.rename(from, to),
+    dropSession: (slug) => sessions.drop(slug),
+    textOf: buffers.text,
+    reloadSession: (slug, text) => void sessions.fresh(slug, text),
+    refresh,
   })
-  return { mover, state, buffers, render, notify, events }
+  return { mover, state, buffers, refresh, notify, events }
 }
 
 const okResult = (moved: [string, string][], rewritten: string[] = []): PageMoveResult => ({
@@ -94,25 +103,25 @@ describe('createPageMover', () => {
           ['projects/acme/notes', 'clients/acme/notes'],
         ]),
     })
-    buffers.setPageText('projects/acme', 'v1')
-    buffers.setPageText('projects/acme', 'v2')
-    buffers.setPageText('projects/acme/notes', 'n')
+    buffers.seed('projects/acme', 'v1')
+    buffers.edit('projects/acme', 'v2')
+    buffers.seed('projects/acme/notes', 'n')
 
     await expect(mover.movePage('clients/acme')).resolves.toBeNull()
 
     expect(state.getCurrentPage()).toBe('clients/acme')
     expect(state.getTrail()).toEqual(['home', 'clients', 'acme'])
-    expect(buffers.hasPage('projects/acme')).toBe(false)
-    expect(buffers.getPageText('clients/acme')).toBe('v2')
-    expect(buffers.undo('clients/acme')).toBe('v1')
-    expect(buffers.getPageText('clients/acme/notes')).toBe('n')
+    expect(buffers.text('projects/acme')).toBeUndefined()
+    expect(buffers.text('clients/acme')).toBe('v2')
+    expect(buffers.canUndo('clients/acme')).toBe(true)
+    expect(buffers.text('clients/acme/notes')).toBe('n')
     expect(onPageMoved).toHaveBeenCalledWith(
       'projects/acme',
       'clients/acme',
       expect.objectContaining({ ok: true }),
     )
     // The host hears about the move before the breadcrumb (onTrailChange) repaints.
-    expect(events).toEqual(['onPageMoved', 'render', 'breadcrumb'])
+    expect(events).toEqual(['onPageMoved', 'refresh'])
   })
 
   it('drops rewritten buffers and reloads the current page when its own text changed', async () => {
@@ -122,29 +131,29 @@ describe('createPageMover', () => {
       move: async () =>
         okResult([['projects/acme', 'clients/acme']], ['clients/acme', 'linker', 'other']),
     })
-    buffers.setPageText('projects/acme', 'mine')
-    buffers.setPageText('linker', 'stale [[/projects/acme]]')
+    buffers.seed('projects/acme', 'mine')
+    buffers.seed('linker', 'stale [[/projects/acme]]')
 
     await mover.movePage('clients/acme')
 
     expect(load).toHaveBeenCalledWith('clients/acme')
-    expect(buffers.getPageText('clients/acme')).toBe('server text')
+    expect(buffers.text('clients/acme')).toBe('server text')
     expect(buffers.canUndo('clients/acme')).toBe(false)
-    expect(buffers.hasPage('linker')).toBe(false)
+    expect(buffers.text('linker')).toBeUndefined()
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'Moved to /clients/acme · links updated in 2 pages' }),
     )
   })
 
   it('reports store errors and leaves the editor untouched', async () => {
-    const { mover, state, buffers, render } = setup({
+    const { mover, state, buffers, refresh } = setup({
       move: async () => ({ ok: false, error: 'a page already exists at /x' }),
     })
-    buffers.setPageText('projects/acme', 'mine')
+    buffers.seed('projects/acme', 'mine')
     await expect(mover.movePage('x')).resolves.toBe('a page already exists at /x')
     expect(state.getCurrentPage()).toBe('projects/acme')
-    expect(buffers.getPageText('projects/acme')).toBe('mine')
-    expect(render.render).not.toHaveBeenCalled()
+    expect(buffers.text('projects/acme')).toBe('mine')
+    expect(refresh).not.toHaveBeenCalled()
 
     const offline = setup({
       move: async () => {
@@ -164,17 +173,17 @@ describe('createPageMover', () => {
   it('pageMoved re-keys a page moved elsewhere and follows it when current', () => {
     const onPageMoved = vi.fn()
     const { mover, state, buffers, notify } = setup({ onPageMoved })
-    buffers.setPageText('projects/acme', 'mine')
-    buffers.setPageText('elsewhere', 'e')
+    buffers.seed('projects/acme', 'mine')
+    buffers.seed('elsewhere', 'e')
 
     mover.pageMoved('elsewhere', 'moved/elsewhere')
-    expect(buffers.getPageText('moved/elsewhere')).toBe('e')
+    expect(buffers.text('moved/elsewhere')).toBe('e')
     expect(state.getCurrentPage()).toBe('projects/acme')
     expect(onPageMoved).not.toHaveBeenCalled()
 
     mover.pageMoved('projects/acme', 'clients/acme')
     expect(state.getCurrentPage()).toBe('clients/acme')
-    expect(buffers.getPageText('clients/acme')).toBe('mine')
+    expect(buffers.text('clients/acme')).toBe('mine')
     expect(onPageMoved).toHaveBeenCalledWith('projects/acme', 'clients/acme', undefined)
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'This page was moved to /clients/acme' }),
@@ -221,8 +230,14 @@ describe('editor instance + moves', () => {
       onTrailChange: (trail) => trails.push(trail),
     }).mount()
 
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    view.dispatch({ changes: { from: 0, insert: 'my ' }, userEvent: 'input.type' })
+
     instance.pageMoved('a/b', 'c/d')
     expect(instance.getCurrentPage()).toBe('c/d')
+    expect(instance.getContent()).toBe('my body')
+    // The session was re-keyed, not reloaded: undo still reaches the edit.
+    expect(instance.undo()).toBe(true)
     expect(instance.getContent()).toBe('body')
     expect(trails.at(-1)).toEqual(['home', 'c', 'd'])
   })
@@ -273,7 +288,10 @@ describe('moves never lose or delete edits', () => {
     await vi.waitFor(() => expect(release).toBeTypeOf('function'))
 
     // Typed during the move: arms a debounced save for projects/acme.
-    instance.insertText('typed ')
+    EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!.dispatch({
+      changes: { from: 0, insert: 'typed ' },
+      userEvent: 'input.type',
+    })
     release()
 
     await vi.waitFor(() => expect(instance.getCurrentPage()).toBe('clients/acme'))

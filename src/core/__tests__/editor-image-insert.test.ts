@@ -6,7 +6,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
-import { setSelectionOffsets } from '../caret-offset'
+import { EditorView } from '@codemirror/view'
 import type { ImageFetcher, ImageUploader } from '../types'
 
 const png = (name = 'shot.png') => new File(['x'], name, { type: 'image/png' })
@@ -45,24 +45,32 @@ function pasteFiles(
   return event
 }
 
-function dropFiles(el: HTMLElement, files: File[]): Event {
+function dropFiles(el: HTMLElement, files: File[], at: number | null = null): Event {
+  // happy-dom has no layout: the drop point resolves to `at`.
+  vi.spyOn(EditorView.findFromDOM(el)!, 'posAtCoords').mockReturnValue(at)
   const event = new Event('drop', { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'dataTransfer', { value: { files, types: ['Files'] } })
   el.dispatchEvent(event)
   return event
 }
 
+/** Place the selection on the CM6 view whose content element is `el`. */
+function select(el: HTMLElement, anchor: number, head: number): void {
+  EditorView.findFromDOM(el)!.dispatch({ selection: { anchor, head } })
+}
+
 const toasts = () =>
   Array.from(document.querySelectorAll('.wn-toast__message')).map((n) => n.textContent)
 
 afterEach(() => {
+  vi.restoreAllMocks()
   document.body.innerHTML = ''
 })
 
 describe('image paste', () => {
   it('uploads and inserts ![name](url) at the caret as one undo step, then autosaves', async () => {
     const { instance, editorDiv, uploader, save } = await mount()
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
 
     const event = pasteFiles(editorDiv, [png('shot.png')])
     expect(event.defaultPrevented).toBe(true)
@@ -80,14 +88,14 @@ describe('image paste', () => {
 
   it('clipboard images named "image.png" get the alt text "photo"', async () => {
     const { instance, editorDiv } = await mount()
-    setSelectionOffsets(editorDiv, 0, 0)
+    select(editorDiv, 0, 0)
     pasteFiles(editorDiv, [png('image.png')])
     await vi.waitFor(() => expect(instance.getContent()).toBe('![photo](/media/9)hello world'))
   })
 
   it('leaves a Word/Excel-style paste (plain + html + image) to the text path', async () => {
     const { instance, editorDiv, uploader } = await mount()
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png()], ['text/plain', 'text/html', 'Files'], {
       'text/plain': ' TEXT',
       'text/html': '<b>TEXT</b>',
@@ -98,7 +106,7 @@ describe('image paste', () => {
 
   it('a text-only paste is unchanged when an uploader is configured', async () => {
     const { instance, editorDiv, uploader } = await mount()
-    setSelectionOffsets(editorDiv, 0, 0)
+    select(editorDiv, 0, 0)
     pasteFiles(editorDiv, [], ['text/plain'], { 'text/plain': 'abc ' })
     expect(instance.getContent()).toBe('abc hello world')
     expect(uploader).not.toHaveBeenCalled()
@@ -106,7 +114,7 @@ describe('image paste', () => {
 
   it('does nothing for an image paste when no uploader is configured', async () => {
     const { instance, editorDiv } = await mount({ uploader: null })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png()])
     expect(instance.getContent()).toBe('hello world')
     expect(toasts()).toEqual([])
@@ -114,7 +122,7 @@ describe('image paste', () => {
 
   it('inserts at the START of a selection and keeps the selected text', async () => {
     const { instance, editorDiv } = await mount()
-    setSelectionOffsets(editorDiv, 6, 11) // "world"
+    select(editorDiv, 6, 11) // "world"
     pasteFiles(editorDiv, [png()])
     await vi.waitFor(() => expect(instance.getContent()).toBe('hello ![shot](/media/9)world'))
   })
@@ -126,7 +134,7 @@ describe('image paste', () => {
       return { url: `/media/${calls.length}` }
     }
     const { instance, editorDiv } = await mount({ content: '', uploader })
-    setSelectionOffsets(editorDiv, 0, 0)
+    select(editorDiv, 0, 0)
     pasteFiles(editorDiv, [png('a.png'), png('b.png'), png('c.png')])
     await vi.waitFor(() =>
       expect(instance.getContent()).toBe('![a](/media/1)\n![b](/media/2)\n![c](/media/3)'),
@@ -137,7 +145,7 @@ describe('image paste', () => {
   it('uploads at most 10 images per gesture and says so', async () => {
     const uploader = vi.fn(async () => ({ url: '/media/1' }))
     const { instance, editorDiv } = await mount({ content: '', uploader })
-    setSelectionOffsets(editorDiv, 0, 0)
+    select(editorDiv, 0, 0)
     pasteFiles(
       editorDiv,
       Array.from({ length: 12 }, (_, i) => png(`p${i}.png`)),
@@ -151,7 +159,7 @@ describe('image paste', () => {
 
   it('refuses before uploading when the caret is inside a fenced block', async () => {
     const { instance, editorDiv, uploader } = await mount({ content: '```\ncode\n```' })
-    setSelectionOffsets(editorDiv, 6, 6) // inside "code"
+    select(editorDiv, 6, 6) // inside "code"
     pasteFiles(editorDiv, [png()])
     await vi.waitFor(() =>
       expect(toasts()).toContain('Images cannot be inserted inside code or a table'),
@@ -166,7 +174,7 @@ describe('image paste', () => {
       notice: 'Only the first frame was kept',
     })
     const { instance, editorDiv } = await mount({ uploader })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png('big.gif')])
     await vi.waitFor(() => expect(instance.getContent()).toBe('hello![big](/media/9) world'))
     await vi.waitFor(() => expect(toasts()).toContain('Only the first frame was kept'))
@@ -174,7 +182,7 @@ describe('image paste', () => {
 
   it('shows no notice toast when the uploader sends none', async () => {
     const { instance, editorDiv } = await mount()
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png()])
     await vi.waitFor(() => expect(instance.getContent()).toContain('![shot](/media/9)'))
     expect(toasts().filter((t) => !t?.startsWith('Uploading') && t !== 'Saved')).toEqual([])
@@ -185,7 +193,7 @@ describe('image paste', () => {
       throw new Error('file exceeds the upload size limit (15 MiB)')
     }
     const { instance, editorDiv } = await mount({ uploader })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png()])
     await vi.waitFor(() =>
       expect(toasts()).toContain('file exceeds the upload size limit (15 MiB)'),
@@ -197,7 +205,7 @@ describe('image paste', () => {
   it('does not insert a url that would break the image grammar', async () => {
     const uploader: ImageUploader = async () => ({ url: '/media/1) injected(' })
     const { instance, editorDiv } = await mount({ uploader })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png()])
     await vi.waitFor(() => expect(toasts()).toContain('Upload failed: unexpected response'))
     expect(instance.getContent()).toBe('hello world')
@@ -207,12 +215,12 @@ describe('image paste', () => {
     let finish!: (v: { url: string }) => void
     const uploader: ImageUploader = () => new Promise((resolve) => (finish = resolve))
     const { instance, editorDiv } = await mount({ uploader })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png()])
     await vi.waitFor(() => expect(toasts()).toContain('Uploading shot.png...'))
 
-    await instance.navigate('other')
-    expect(instance.getCurrentPage()).toBe('other')
+    instance.navigate('other')
+    await vi.waitFor(() => expect(instance.getCurrentPage()).toBe('other'))
     finish({ url: '/media/42' })
 
     await vi.waitFor(() => expect(toasts()).toContain('Uploaded /media/42 but could not insert it'))
@@ -223,15 +231,15 @@ describe('image paste', () => {
 describe('image drop', () => {
   it('uploads dropped images and prevents the browser default', async () => {
     const { instance, editorDiv } = await mount()
-    setSelectionOffsets(editorDiv, 11, 11)
-    const event = dropFiles(editorDiv, [png('pic.png')])
+    select(editorDiv, 0, 0)
+    const event = dropFiles(editorDiv, [png('pic.png')], 11)
     expect(event.defaultPrevented).toBe(true)
     await vi.waitFor(() => expect(instance.getContent()).toBe('hello world![pic](/media/9)'))
   })
 
   it('skips non-image files in a mixed drop with a notice', async () => {
     const { instance, editorDiv, uploader } = await mount()
-    setSelectionOffsets(editorDiv, 0, 0)
+    select(editorDiv, 0, 0)
     dropFiles(editorDiv, [
       new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' }),
       png('pic.png'),
@@ -241,10 +249,11 @@ describe('image drop', () => {
     expect(toasts()).toContain('Skipped files that are not images')
   })
 
-  it('leaves a drop with no images to the browser', async () => {
+  it('leaves a drop with no images to CM6 (nothing is uploaded)', async () => {
     const { uploader, editorDiv } = await mount()
-    const event = dropFiles(editorDiv, [new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' })])
-    expect(event.defaultPrevented).toBe(false)
+    // CM6's own drop handling needs layout happy-dom lacks; it logs, not throws.
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    dropFiles(editorDiv, [new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' })])
     expect(uploader).not.toHaveBeenCalled()
   })
 
@@ -272,7 +281,7 @@ describe('image drop', () => {
 describe('instance.insertImages (picker path)', () => {
   it('inserts at the caret like a paste', async () => {
     const { instance, editorDiv } = await mount()
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     await instance.insertImages([png('pick.png')])
     expect(instance.getContent()).toBe('hello![pick](/media/9) world')
   })
@@ -296,7 +305,7 @@ describe('Copy image of a GIF (original behind the clipboard still)', () => {
     const fetcher = vi.fn<ImageFetcher>(async () => gif)
     const uploader = vi.fn(async () => ({ url: '/media/9' }))
     const { instance, editorDiv } = await mount({ fetcher, uploader })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     copyImage(editorDiv)
     await vi.waitFor(() => expect(instance.getContent()).toBe('hello![giphy](/media/9) world'))
     expect(fetcher).toHaveBeenCalledWith(GIF_URL)
@@ -307,7 +316,7 @@ describe('Copy image of a GIF (original behind the clipboard still)', () => {
   it('works when the clipboard has the URL but no still at all', async () => {
     const fetcher = vi.fn<ImageFetcher>(async () => gif)
     const { instance, editorDiv } = await mount({ fetcher })
-    setSelectionOffsets(editorDiv, 0, 0)
+    select(editorDiv, 0, 0)
     const event = copyImage(editorDiv, [])
     expect(event.defaultPrevented).toBe(true)
     await vi.waitFor(() => expect(instance.getContent()).toBe('![giphy](/media/9)hello world'))
@@ -318,7 +327,7 @@ describe('Copy image of a GIF (original behind the clipboard still)', () => {
       throw new Error("Couldn't fetch the original GIF (the site may block it).")
     }
     const { instance, editorDiv, uploader } = await mount({ fetcher })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     copyImage(editorDiv)
     await vi.waitFor(() =>
       expect(toasts()).toContain("Couldn't fetch the original GIF (the site may block it)."),
@@ -330,7 +339,7 @@ describe('Copy image of a GIF (original behind the clipboard still)', () => {
 
   it('uploads the clipboard still as before when no fetcher is configured', async () => {
     const { instance, editorDiv, uploader } = await mount()
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     copyImage(editorDiv)
     await vi.waitFor(() => expect(instance.getContent()).toBe('hello![photo](/media/9) world'))
     expect(uploader).toHaveBeenCalledTimes(1)
@@ -339,7 +348,7 @@ describe('Copy image of a GIF (original behind the clipboard still)', () => {
   it('leaves a Word/Excel-style paste (plain + html + image) to the text path, fetching nothing', async () => {
     const fetcher = vi.fn<ImageFetcher>(async () => gif)
     const { instance, editorDiv, uploader } = await mount({ fetcher })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png()], ['text/plain', 'text/html', 'Files'], {
       'text/plain': ' TEXT',
       'text/html': COPY_IMAGE_HTML,
@@ -352,7 +361,7 @@ describe('Copy image of a GIF (original behind the clipboard still)', () => {
   it('does not fetch for a non-GIF source: the still is uploaded', async () => {
     const fetcher = vi.fn<ImageFetcher>(async () => gif)
     const { instance, editorDiv } = await mount({ fetcher })
-    setSelectionOffsets(editorDiv, 5, 5)
+    select(editorDiv, 5, 5)
     pasteFiles(editorDiv, [png('image.png')], ['text/html', 'Files'], {
       'text/html': '<img src="https://example.com/photo.png">',
     })

@@ -7,14 +7,13 @@ import type {
   PageStore,
   EditorOptions,
   EditorContext,
-  EditorInstance,
   Token,
 } from '../types'
 import type { EditorStateAPI } from '../editor-state'
 import type { EditorDOM } from '../editor-dom'
 import type { EditorRenderAPI } from '../editor-render'
 import type { EditorNavigationAPI } from '../editor-navigation'
-import { createEditorLifecycle } from '../editor-lifecycle'
+import { createEditorLifecycle, type LegacyEditorInstance } from '../editor-lifecycle'
 import { createPageBuffers } from '../page-buffers'
 import { createMemoryPageStore } from '../memory-page-store'
 import { extractText } from '../cursor'
@@ -919,7 +918,7 @@ describe('EditorInstance cursor API', () => {
   let navigation: EditorNavigationAPI
   let plugins: ContentPlugin[]
   let options: EditorOptions
-  let editor: EditorInstance
+  let editor: LegacyEditorInstance
 
   async function mount(): Promise<void> {
     const lifecycle = createEditorLifecycle(

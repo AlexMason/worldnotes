@@ -3,6 +3,7 @@
 // ─── Inline page-move field (real editor mount) ─────────────────────────────
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
+import { EditorView } from '@codemirror/view'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
 import { renderBreadcrumb } from '../breadcrumb'
@@ -117,7 +118,9 @@ describe('inline move field', () => {
       return moved(from, to)
     })
     const { breadcrumb, instance } = await mount({ move, calls })
-    instance.insertText('typed ') // schedules a debounced save (5 s)
+    // Typed input schedules a debounced save (5 s).
+    EditorView.findFromDOM(breadcrumb.closest('.wn-root')!.querySelector<HTMLElement>('.cm-editor')!)!
+      .dispatch({ changes: { from: 0, insert: 'typed ' }, userEvent: 'input.type' })
 
     instance.beginMovePage()
     const input = fieldInput(breadcrumb)!

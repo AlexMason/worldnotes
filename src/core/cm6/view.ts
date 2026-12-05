@@ -34,8 +34,9 @@ export interface EditorCallbacks {
   onLinkField?(): void
   /** Image paste; `pos` is the selection head at paste time. */
   onPasteImages?(images: ImageInput[], pos: number): void
-  /** Image file drop; `pos` is the drop point, or null when unresolvable. */
-  onDropImages?(files: File[], pos: number | null): void
+  /** Image file drop; `pos` is the drop point, or null when unresolvable;
+   *  `skipped` counts dropped files that are not images. */
+  onDropImages?(files: File[], pos: number | null, skipped: number): void
   /** Link state for decorations (relative wiki-link base, page existence). */
   linkContext?(): LinkContext
 }
@@ -120,10 +121,12 @@ function pasteAndDrop(callbacks: EditorCallbacks): Extension {
     },
     drop(event, view) {
       if (!callbacks.onDropImages) return false
-      const files = Array.from(event.dataTransfer?.files ?? []).filter(isImageFile)
+      const all = Array.from(event.dataTransfer?.files ?? [])
+      const files = all.filter(isImageFile)
       if (files.length === 0) return false
       event.preventDefault()
-      callbacks.onDropImages(files, view.posAtCoords({ x: event.clientX, y: event.clientY }))
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+      callbacks.onDropImages(files, pos, all.length - files.length)
       return true
     },
   })
