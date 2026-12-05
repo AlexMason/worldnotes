@@ -241,6 +241,44 @@ describe('editor instance + moves', () => {
     expect(instance.getContent()).toBe('body')
     expect(trails.at(-1)).toEqual(['home', 'c', 'd'])
   })
+
+  it('a server rewrite of the shown page reloads it: server text, fresh history, toolbar resynced', async () => {
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const base = createMemoryPageStore({ 'projects/acme': '**Acme** [[/projects/acme/x]]' })
+    const store: PageStore = {
+      load: (page) => base.load(page),
+      save: (page, content) => base.save(page, content),
+      move: async (from, to) => {
+        // The server rewrote the page's own absolute link into its subtree.
+        await base.save(to, 'Acme [[/clients/acme/x]] edited')
+        return { ok: true, moved: [{ from, to }], rewritten: [to] }
+      },
+    }
+    const instance = await createEditor(container, {
+      pageStore: store,
+      initialPage: 'projects/acme',
+      homeSlug: 'home',
+      saveDebounceMs: 5000,
+    }).mount()
+    const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+    const bold = container.querySelector<HTMLElement>('.wn-toolbar-btn[data-action="bold"]')!
+
+    // An earlier edit (flushed by the move), then the caret inside the bold.
+    view.dispatch({ changes: { from: view.state.doc.length, insert: ' edited' } })
+    view.dispatch({ selection: { anchor: 3 } })
+    await vi.waitFor(() => expect(bold.getAttribute('aria-pressed')).toBe('true'))
+
+    instance.beginMovePage()
+    const input = container.querySelector('.wn-move-input') as HTMLInputElement
+    input.value = 'clients/acme'
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => expect(instance.getCurrentPage()).toBe('clients/acme'))
+
+    expect(instance.getContent()).toBe('Acme [[/clients/acme/x]] edited')
+    expect(instance.canUndo()).toBe(false)
+    expect(bold.getAttribute('aria-pressed')).toBe('false')
+  })
 })
 
 describe('moves never lose or delete edits', () => {
