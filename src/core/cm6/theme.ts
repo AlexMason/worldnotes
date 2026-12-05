@@ -17,8 +17,6 @@ export const CM6_CSS = `
 .wn-cm-host .cm-cursor { border-left-color: var(--wn-caret-color, #1a5fb4); }
 .wn-cm-host .cm-editor .cm-selectionLayer .cm-selectionBackground,
 .wn-cm-host .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--wn-color-accent, #1a5fb4) 22%, transparent); }
-/* The placeholder sits inline in the first line, not over the shell. */
-.wn-cm-host .cm-placeholder .wn-placeholder { position: static; }
 
 /* Region wrappers are per-line here: first/last classes rebuild the box. */
 .wn-cm-host .cm-line.wn-code-block { margin: 0; padding: 0 .9em; border-radius: 0; }

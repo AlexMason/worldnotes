@@ -4,15 +4,13 @@
 // tables is structural, not "two hand-written implementations that happen to
 // match" (plan M2/B1).
 //
-// Rendering: each claimed row becomes a single 'table-row' token; its render
-// pair emits pipe punct spans + per-cell spans. Text fidelity holds — split
-// on '|' and rejoined with '|' is the exact source line, and cell content
-// goes through renderInline (the punct convention keeps every character).
+// Rendering: each claimed row becomes a single 'table-row' token. The reader
+// (`renderToHTML`) emits pipe punct spans + per-cell spans, split on '|' so
+// the text is the exact source line; the editor (`decorate`) hides the pipes
+// and marks each cell. Both read the same `rowSegments`.
 //
-// Layout is FLEX, not display:table, deliberately (docs/architecture.md):
-// expanded rows (raw text) and collapsed rows (cells) both degrade
-// gracefully to block flow; anonymous-table-cell jumps are impossible.
-// Pipes are hidden by CSS only — the text nodes stay for caret math.
+// Reader layout is FLEX, not display:table, deliberately
+// (docs/architecture.md); the editor gives cells proportional widths.
 //
 // Detection safety (review B2/M9): the central isPlainLine gate keeps a
 // region from STARTING on heading/hr/quote/list lines; the separator must
@@ -23,7 +21,6 @@
 import type {
   ContentPlugin,
   Token,
-  EditorContext,
   StaticRenderContext,
   DecorateContext,
   DecorationSpan,
@@ -264,45 +261,6 @@ export const tablePlugin: ContentPlugin = {
     { key: 'Shift-Tab', run: prevCell },
     { key: 'Enter', run: nextRowSameColumn },
   ],
-
-  /**
-   * DOM mirror of rowSegments(): segs.join('|') reconstruction — every segment
-   * emitted, pipes as wn-punct spans between them, outer empty segments as
-   * borderless wn-table-edge spans, cells inline-rendered.
-   */
-  render(token: Token, context: EditorContext): HTMLElement {
-    const meta = token.meta as RowMeta
-    const row = document.createElement('span')
-    row.className = 'wn-table-cells' // display: contents — see styles.ts
-    const span = (cls: string): HTMLElement => {
-      const s = document.createElement('span')
-      s.className = cls
-      return s
-    }
-    const segs = token.raw.split('|')
-    const last = segs.length - 1
-    segs.forEach((seg, i) => {
-      if (i > 0) {
-        const p = span('wn-punct')
-        p.textContent = '|'
-        row.appendChild(p)
-      }
-      const isOuter = (i === 0 && meta.cellStart === 1) || (i === last && meta.outerEnd && last > 0)
-      if (isOuter) {
-        const e = span('wn-table-edge')
-        e.textContent = seg
-        row.appendChild(e)
-        return
-      }
-      const col = i - meta.cellStart
-      const align = col >= 0 && col < meta.columns ? meta.alignments[col] : null
-      const cell = span(alignClasses(align))
-      if (context.renderInline) cell.appendChild(context.renderInline(seg))
-      else cell.textContent = seg
-      row.appendChild(cell)
-    })
-    return row
-  },
 
   renderToHTML(token: Token, context: StaticRenderContext): string {
     const parts = rowSegments(token.raw, token.meta as RowMeta).map((s) =>

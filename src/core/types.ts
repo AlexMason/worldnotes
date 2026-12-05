@@ -227,35 +227,6 @@ export interface LinkContext {
   linkBase?: string | null
 }
 
-// ─── Editor Context ───────────────────────────────────────────────────────────
-
-/**
- * Runtime context passed to plugins at render time and on navigation events.
- * Gives plugins read/write access to the editor's navigation and world state.
- *
- * @method navigate       - Push a new page onto the trail and navigate to it
- * @method getTrail       - Return the current breadcrumb trail (flat path segments)
- * @method getCurrentPage - Return the full current page name
- * @method getWorld       - Return a snapshot of all in-memory page content
- * @method getPageText    - Return raw Markdown for a page ('' if unknown)
- * @method setPageText    - Replace a page's whole content (undo-recorded)
- */
-export interface EditorContext extends LinkContext {
-  navigate(page: string): void
-  getTrail(): string[]
-  getCurrentPage(): string
-  getWorld(): Record<string, string>
-  getPageText(page: string): string
-  setPageText(page: string, content: string): void
-  /**
-   * Render inline markdown text (tokenize + render through inline plugins).
-   * Optional — plugins that need to render inline content within line-level
-   * tokens (headings, blockquotes) should guard with optional chaining.
-   * Falls back to plain textContent when not provided.
-   */
-  renderInline?(text: string): DocumentFragment
-}
-
 /**
  * Minimal context for DOM-free static HTML rendering.
  *
@@ -367,14 +338,15 @@ export interface PluginLifecycle {
 // ─── Content Plugin ───────────────────────────────────────────────────────────
 
 /**
- * A content plugin tokenizes and renders inline or line-level text patterns.
+ * A content plugin tokenizes inline or line-level text patterns and decides,
+ * per token, how the reader renders it and how the editor decorates it.
  *
- * @property kind       - Discriminant: 'content'
- * @property version    - Semver version string (validated at registration)
- * @property tokens     - TokenDef[] this plugin introduces
- * @property render     - Converts a matched Token into a DOM node
- * @property onNavigate - Optional: called when a token element is interacted with
- * @property onUpdate   - Optional: called after each render cycle (content-specific)
+ * @property kind         - Discriminant: 'content'
+ * @property version      - Semver version string (validated at registration)
+ * @property tokens       - TokenDef[] this plugin introduces
+ * @property decorate     - Optional: editor live-preview spans for a token
+ * @property keymap       - Optional: pure key commands
+ * @property renderToHTML - Optional: reader HTML for a token
  */
 export interface ContentPlugin extends PluginLifecycle {
   name: string
@@ -383,33 +355,14 @@ export interface ContentPlugin extends PluginLifecycle {
   tokens: TokenDef[]
   /** Optional multi-line block detectors (see BlockDef). */
   blocks?: BlockDef[]
-  render(token: Token, context: EditorContext): HTMLElement | Text
   /**
    * Optional: DOM-free editor decorations for a token (offsets relative to
    * the token start). The ONE editor decision site per token — reuse the same
    * helpers `renderToHTML` uses (href/src safety, link class).
    */
   decorate?(token: Token, context: DecorateContext): DecorationSpan[]
-  onNavigate?(token: Token, context: EditorContext): boolean | void
-  onUpdate?(): void
   /** Optional: pure key commands (adapted by the editor surface). */
   keymap?: PluginKeyBinding[]
-  /**
-   * Optional: intercept keyboard events before default handling.
-   * Called for each content plugin (in registration order) on keydown.
-   * Return { cursorOffset: number } to signal the event was consumed and
-   * provide the new cursor position after the operation.
-   * Return false/void to let the next plugin or default handler run.
-   *
-   * IMPORTANT: The plugin must persist changes via `context.setPageText()`
-   * (whole-document replacement, undo-recorded). DOM changes alone will not
-   * persist since there is no extractContentText pass after plugin keydown
-   * handling.
-   *
-   * @param event   - The raw KeyboardEvent
-   * @param context - EditorContext for document access
-   */
-  onKeydown?(event: KeyboardEvent, context: EditorContext): { cursorOffset: number } | false | void
   /**
    * Optional: render a token as an HTML string for DOM-free static rendering.
    * When provided, this enables the `renderDocumentToHTML` pipeline.

@@ -218,8 +218,7 @@ export const EDITOR_CONTENT_CSS = `
 .wn-list-item { display: flex; }
 /* Nesting indent is the transparent source spaces — widened with tracking so
    depth is actually visible (a 2-space level ≈ 2.2× at the default token).
-   letter-spacing is presentation-only: the DOM text stays byte-exact, so
-   content-text extraction and character-offset caret math never see it. */
+   letter-spacing is presentation-only: the text stays byte-exact source. */
 .wn-list-item-indent { color: transparent; white-space: pre; user-select: none; flex-shrink: 0; letter-spacing: var(--wn-list-indent, 0.3em); }
 .wn-list-item-marker { color: var(--wn-color-list-marker, var(--wn-color-fg-muted, #6f6a61)); user-select: none; flex-shrink: 0; }
 .wn-list-item-content { color: var(--wn-color-list-text, var(--wn-color-fg, #23211d)); min-width: 0; }
@@ -234,7 +233,7 @@ export const EDITOR_CONTENT_CSS = `
 }
 
 /* Code blocks (fenced) — block-pass regions. Lines keep byte-exact
-   source text; the wrapper styles them. No <pre>: div[data-line] shape. */
+   source text; the wrapper styles them. No <pre>. */
 .wn-code-block {
   background: var(--wn-color-code-block-bg, var(--wn-color-code-bg, #f0ede6));
   border: var(--wn-border-code-block, none);
@@ -248,10 +247,10 @@ export const EDITOR_CONTENT_CSS = `
 .wn-code-fence { color: var(--wn-color-code-fence, var(--wn-color-punct, #a39b8d)); }
 .wn-code-line { color: var(--wn-color-code-block-fg, var(--wn-color-code, #23211d)); }
 
-/* Pipe tables — FLEX rows, not display:table (deliberate: expanded raw rows
-   and collapsed cell rows both flow sanely; anonymous-table-box caret quirks
-   impossible; no layout engine exists in this repo's test harness to catch
-   them). Columns are equal-width by design (sizing is out of scope). */
+/* Pipe tables — FLEX rows, not display:table (deliberate: rows flow sanely
+   and anonymous-table-box quirks are impossible; no layout engine exists in
+   this repo's test harness to catch them). Reader columns are equal-width;
+   the editor sizes cells proportionally (cm6/theme.ts). */
 .wn-table { margin: var(--wn-margin-table, .6em 0); font-size: var(--wn-font-size-small, 14px); }
 .wn-table-row { display: flex; align-items: stretch; }
 .wn-table-cells { display: contents; }
@@ -265,22 +264,11 @@ export const EDITOR_CONTENT_CSS = `
 .wn-table-head .wn-table-cell { font-weight: var(--wn-font-weight-heading, 700); background: var(--wn-color-table-head-bg, transparent); }
 .wn-table-edge { color: transparent; font-size: 0; } /* outer-pipe padding, fidelity-only */
 .wn-table-sep { font-size: 0; line-height: 0; border-bottom: 1px solid var(--wn-color-table-border, var(--wn-color-border, #e3ded4)); }
-/* While the cursor is anywhere in the table the separator RESTORES its
-   text (user feedback: it was unselectable/invisible — zero-height lines
-   are neither clickable nor arrow-reachable). line-renderer marks the
-   wrapper data-expanded="true" in that state (editor DOM only). */
-.wn-table[data-expanded] .wn-table-sep {
-  font-size: var(--wn-font-size-small, 14px);
-  line-height: var(--wn-line-height-code, 1.5);
-  border-bottom: none;
-  color: var(--wn-color-punct, #a39b8d);
-}
 .wn-align-left { text-align: left; }
 .wn-align-center { text-align: center; }
 .wn-align-right { text-align: right; }
-/* Pipes are grammar, not content — hidden on BOTH surfaces while the row is
-   collapsed (cells own the layout). Expanded rows are raw text nodes with no
-   punct spans, so editing always shows every pipe. */
+/* Pipes are grammar, not content — hidden in the reader (cells own the
+   layout); the editor dims them while the caret is in the table. */
 .wn-table-row .wn-punct { display: none; }
 
 /* Wiki link — solid underline when the target page exists. Links to pages
@@ -342,11 +330,10 @@ export const EDITOR_CONTENT_CSS = `
   mask: var(--wn-icon-external, ${EXTERNAL_ICON}) center / contain no-repeat;
 }
 
-/* Image — punct-fidelity source (dimmed markers) + the rendered preview.
-   While a line is COLLAPSED only the picture shows — on BOTH surfaces: the
-   source spans stay in the DOM (extractContentText / caret math are
-   CSS-independent) and the editor reveals them the instant the cursor's
-   line goes raw (same affordance as hidden table pipes). */
+/* Image — source spans (dimmed markers) + the rendered preview. The reader
+   shows only the picture; the editor hides the source while the line is
+   collapsed and reveals it the instant the caret's line goes active (same
+   affordance as hidden table pipes). */
 .wn-image-img { max-width: var(--wn-image-max-width, 100%); height: auto; border-radius: var(--wn-radius-image, 0); display: inline-block; vertical-align: middle; }
 .wn-image-alt { color: var(--wn-color-image-alt, var(--wn-color-fg-muted, #6f6a61)); }
 .wn-image-src { color: var(--wn-color-punct, #a39b8d); }

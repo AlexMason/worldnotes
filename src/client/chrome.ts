@@ -1,7 +1,6 @@
-// ─── Edit-surface chrome shared by every editing surface ─────────────────────
+// ─── Edit-surface chrome ─────────────────────────────────────────────────────
 // Header actions (site nav links / Search / All pages / Admin / sign-out) and
-// the browser back/forward bridge. Used by the production editor (main.ts) and
-// the CM6 spike so both surfaces behave identically.
+// the browser back/forward bridge, wired by main.ts around the editor.
 
 import { slugFromPath } from '../shared/url-helpers'
 import type { EditorShellConfig } from '../shared/dto'

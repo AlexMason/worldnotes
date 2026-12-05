@@ -12,7 +12,6 @@ function makeContentPlugin(overrides: Partial<ContentPlugin> = {}): ContentPlugi
     version: '1.0.0',
     kind: 'content',
     tokens: [{ type: 'test', pattern: /test/ }],
-    render: () => document.createElement('span'),
     ...overrides,
   }
 }

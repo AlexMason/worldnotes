@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
-import type { ContentPlugin, Token, EditorContext, PageStore, UIPlugin } from '../types'
+import type { ContentPlugin, PageStore, UIPlugin } from '../types'
 import { EditorView } from '@codemirror/view'
 
 // ─── Test Helpers ─────────────────────────────────────────────────────────────
@@ -22,11 +22,6 @@ const mockPlugin: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'test', pattern: /test/ }],
-  render(token: Token, _context: EditorContext): HTMLElement {
-    const el = document.createElement('span')
-    el.textContent = token.raw
-    return el
-  },
 }
 
 const mockPluginB: ContentPlugin = {
@@ -34,11 +29,6 @@ const mockPluginB: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'test-b', pattern: /test-b/ }],
-  render(token: Token, _context: EditorContext): HTMLElement {
-    const el = document.createElement('span')
-    el.textContent = token.raw.toUpperCase()
-    return el
-  },
 }
 
 // ─── Mock Storage Adapter ─────────────────────────────────────────────────────
@@ -273,7 +263,6 @@ describe('Editor keyboard and paste handling', () => {
     expect(editor.getSelection()).toEqual({ text: '**two**', start: 4, end: 11 })
     editor.destroy()
   })
-
 
   // ── Post-mount UI plugin registration ──────────────────────────────────
 

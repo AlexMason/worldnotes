@@ -27,7 +27,7 @@ export interface EditorCallbacks {
   /** Selection moved (with or without a document change). */
   onSelectionChange?(update: ViewUpdate): void
   /** Internal page link activated (collapsed line click, or Mod-click). */
-  onNavigate?(page: string): void
+  onOpenPage?(page: string): void
   /** Mod-s. */
   onSave?(): void
   /** Mod-k. */
@@ -70,9 +70,9 @@ function linkClicks(preview: LivePreview, callbacks: EditorCallbacks): Extension
       if (page !== undefined) {
         const line = view.state.doc.lineAt(view.posAtDOM(el)).number - 1
         if (!modified && preview.isLineActive(view, line)) return false // caret placement wins
-        if (!callbacks.onNavigate) return false
+        if (!callbacks.onOpenPage) return false
         event.preventDefault()
-        callbacks.onNavigate(page)
+        callbacks.onOpenPage(page)
         return true
       }
       const href = el.dataset.href

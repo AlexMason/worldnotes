@@ -119,8 +119,9 @@ describe('inline move field', () => {
     })
     const { breadcrumb, instance } = await mount({ move, calls })
     // Typed input schedules a debounced save (5 s).
-    EditorView.findFromDOM(breadcrumb.closest('.wn-root')!.querySelector<HTMLElement>('.cm-editor')!)!
-      .dispatch({ changes: { from: 0, insert: 'typed ' }, userEvent: 'input.type' })
+    EditorView.findFromDOM(
+      breadcrumb.closest('.wn-root')!.querySelector<HTMLElement>('.cm-editor')!,
+    )!.dispatch({ changes: { from: 0, insert: 'typed ' }, userEvent: 'input.type' })
 
     instance.beginMovePage()
     const input = fieldInput(breadcrumb)!

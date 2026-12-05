@@ -1,25 +1,10 @@
 // ─── Image plugin — ![alt](src) ──────────────────────────────────────────────
-// Inline token. BOTH surfaces render the same tree (single renderer):
-// punct-fidelity spans (the source `![`, `](`, `)` stay as real text nodes,
-// dimmed like every other marker) followed by the actual <img>.
-//
-// WHY punct-fidelity instead of the wiki-link `data-raw` pattern: a
-// `data-raw` span whose DOM text is empty (img-only) breaks caret mapping
-// (findTextInNode cannot land an offset inside zero text — the model offset
-// and the visible caret desync, making the next Backspace destructive).
-// With DOM text == raw source, every existing text-node path works
-// untouched and this token needs NO data-raw at all — image fidelity rides
-// on the same rule every other punct marker uses. The source spans are
-// hidden by CSS while collapsed (picture only, BOTH surfaces); the editor's
-// active-line raw rendering shows every character the moment you edit.
+// Inline token. The reader emits punct spans (the source `![`, `](`, `)` plus
+// alt and src text, hidden by CSS) followed by the actual <img>; the editor
+// hides the source while the line is collapsed and shows the picture as a
+// widget, revealing every character the moment the line is edited.
 
-import type {
-  ContentPlugin,
-  Token,
-  EditorContext,
-  StaticRenderContext,
-  DecorationSpan,
-} from '../types'
+import type { ContentPlugin, Token, StaticRenderContext, DecorationSpan } from '../types'
 import { escapeHTML, escapeAttr } from '../escape'
 import { isSafeImageUrl } from '../../shared/url-policy'
 
@@ -55,44 +40,6 @@ export const imagePlugin: ContentPlugin = {
   // grammar (titles are on the shared degradation list). Registered BEFORE
   // linkPlugin in defaults so the leading `!` binds first at scan index 0.
   tokens: [{ type: 'image', pattern: /!\[([^\]]*)\]\(([^)\s]+)\)/ }],
-
-  render(token: Token, _context: EditorContext): HTMLElement | Text {
-    const parts = safeImageParts(token)
-    // Unsafe src → the whole token stays visible literal source (link.ts
-    // precedent), identical on both surfaces.
-    if (!parts) return document.createTextNode(token.raw)
-    const wrap = document.createElement('span')
-    wrap.className = 'wn-image'
-
-    const punct = (t: string) => {
-      const s = document.createElement('span')
-      s.className = 'wn-punct'
-      s.textContent = t
-      return s
-    }
-    const textSpan = (cls: string, t: string) => {
-      const s = document.createElement('span')
-      s.className = cls
-      s.textContent = t
-      return s
-    }
-
-    wrap.appendChild(punct(parts.punct1))
-    wrap.appendChild(textSpan('wn-image-alt', parts.alt))
-    wrap.appendChild(punct(parts.punct2))
-    wrap.appendChild(textSpan('wn-image-src', parts.src))
-    wrap.appendChild(punct(parts.punct3))
-
-    const img = document.createElement('img')
-    img.className = 'wn-image-img'
-    img.setAttribute('src', parts.src)
-    img.setAttribute('alt', parts.alt)
-    img.setAttribute('loading', 'lazy')
-    img.setAttribute('referrerpolicy', 'no-referrer')
-    wrap.appendChild(img)
-
-    return wrap
-  },
 
   renderToHTML(token: Token, _context: StaticRenderContext): string {
     const parts = safeImageParts(token)

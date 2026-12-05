@@ -18,7 +18,6 @@ function blockPlugin(blocks: BlockDef[]): ContentPlugin {
     kind: 'content',
     tokens: [],
     blocks,
-    render: (): HTMLElement => document.createElement('span'),
   }
 }
 

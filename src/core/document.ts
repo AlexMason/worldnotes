@@ -86,8 +86,8 @@ export function buildDocument(text: string, plugins: ContentPlugin[]): DocModel 
     } else {
       const parsed = region.def.parseLine ? region.def.parseLine(i, region.state) : []
       // Fidelity contract (pinned by document/table tests): token raws must
-      // rebuild the source line byte-exact. A parseLine that drops source
-      // characters would silently corrupt extractContentText round-tripping.
+      // rebuild the source line byte-exact, or decoration offsets would no
+      // longer address the source the editor holds.
       if (!parsed.length || joinRaws(parsed) !== sourceLines[i]) {
         // Fail safe, never fail lost: degrade the line to verbatim text.
         lines.push(verbatimTokens(sourceLines[i]))

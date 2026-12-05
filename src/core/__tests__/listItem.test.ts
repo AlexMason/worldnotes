@@ -1,36 +1,27 @@
-// @vitest-environment happy-dom
-
 import { describe, it, expect } from 'vitest'
 import { listItemPlugin } from '../plugins/listItem'
 import { defaultPlugins } from '../plugins/defaults'
-import { createPageBuffers } from '../page-buffers'
-import type { Token, EditorContext } from '../types'
+import type { DecorateContext, DecorationSpan, Token } from '../types'
 
 function createToken(type: string, raw: string, groups: string[]): Token {
   return { type, raw, groups }
 }
 
-function createContext(overrides: Partial<EditorContext> = {}): EditorContext {
-  const buffers = createPageBuffers()
-  return {
-    navigate: () => {
-      // noop
-    },
-    getTrail: () => ['home'],
-    getCurrentPage: () => 'home',
-    getWorld: () => buffers.getWorld(),
-    getPageText: (page: string) => buffers.getPageText(page),
-    setPageText: (page: string, content: string) => buffers.setPageText(page, content),
-    ...overrides,
-  }
+function tokenOf(raw: string): Token {
+  const m = raw.match(listItemPlugin.tokens[0].pattern)!
+  return createToken('list-item', raw, [m[1] ?? '', m[2] ?? '', m[3] ?? ''])
 }
 
-function renderPlugin(
-  plugin: { render: (token: Token, context: EditorContext) => HTMLElement | Text },
-  token: Token,
-  context: EditorContext,
-): HTMLElement {
-  return plugin.render(token, context) as HTMLElement
+/** decorate with an inline decorator that records where content starts. */
+function decorate(raw: string): { spans: DecorationSpan[]; inline: [string, number][] } {
+  const inline: [string, number][] = []
+  const ctx: DecorateContext = {
+    decorateInline: (text, at) => {
+      inline.push([text, at])
+      return []
+    },
+  }
+  return { spans: listItemPlugin.decorate!(tokenOf(raw), ctx), inline }
 }
 
 // ─── Tokenization ──────────────────────────────────────────────────────────────
@@ -112,80 +103,43 @@ describe('listItemPlugin tokenization', () => {
   })
 })
 
-// ─── Rendering ─────────────────────────────────────────────────────────────────
+// ─── Editor decorations ────────────────────────────────────────────────────────
 
-describe('listItemPlugin rendering', () => {
-  it('renders a basic list item', () => {
-    const token = createToken('list-item', '- milk', ['', '-', 'milk'])
-    const el = renderPlugin(listItemPlugin, token, createContext())
-
-    expect(el.className).toBe('wn-list-item')
-    expect(el.dataset.raw).toBe('- milk')
-
-    // Should have 2 children: marker span, content span (no indent)
-    expect(el.children).toHaveLength(2)
-
-    expect(el.children[0].className).toBe('wn-list-item-marker')
-    expect(el.children[0].textContent).toBe('• ')
-
-    expect(el.children[1].className).toBe('wn-list-item-content')
-    expect(el.children[1].textContent).toBe('milk')
+describe('listItemPlugin decorate', () => {
+  it('replaces a bullet marker with a • widget and decorates the content inline', () => {
+    const { spans, inline } = decorate('- milk')
+    expect(spans).toEqual([
+      {
+        kind: 'replace',
+        from: 0,
+        to: 2,
+        widget: { type: 'text', text: '• ', cls: 'wn-list-item-marker' },
+      },
+    ])
+    expect(inline).toEqual([['milk', 2]])
   })
 
-  it('renders an indented list item with indent span', () => {
-    const token = createToken('list-item', '  - nested', ['  ', '-', 'nested'])
-    const el = renderPlugin(listItemPlugin, token, createContext())
-
-    expect(el.className).toBe('wn-list-item')
-    expect(el.dataset.raw).toBe('  - nested')
-
-    // Should have 3 children: indent span, marker span, content span
-    expect(el.children).toHaveLength(3)
-
-    expect(el.children[0].className).toBe('wn-list-item-indent')
-    expect(el.children[0].textContent).toBe('  ')
-
-    expect(el.children[1].className).toBe('wn-list-item-marker')
-    expect(el.children[1].textContent).toBe('• ')
-
-    expect(el.children[2].className).toBe('wn-list-item-content')
-    expect(el.children[2].textContent).toBe('nested')
+  it('marks the indent and shifts the marker and content after it', () => {
+    const { spans, inline } = decorate('  * nested')
+    expect(spans[0]).toEqual({ kind: 'mark', from: 0, to: 2, cls: 'wn-list-item-indent' })
+    expect(spans[1]).toMatchObject({ kind: 'replace', from: 2, to: 4 })
+    expect(inline).toEqual([['nested', 4]])
   })
 
-  it('renders asterisk list item', () => {
-    const token = createToken('list-item', '* item', ['', '*', 'item'])
-    const el = renderPlugin(listItemPlugin, token, createContext())
-
-    expect(el.classList.contains('wn-list-item')).toBe(true)
-    expect(el.children[0].textContent).toBe('• ')
-  })
-
-  it('renders plus list item', () => {
-    const token = createToken('list-item', '+ item', ['', '+', 'item'])
-    const el = renderPlugin(listItemPlugin, token, createContext())
-
-    expect(el.children[0].textContent).toBe('• ')
-  })
-
-  it('renders ordered list items with the marker as typed (D1)', () => {
-    const cases: [string, string][] = [
+  it('keeps ordered markers as typed (D1): a mark, not a widget', () => {
+    for (const [raw, marker] of [
       ['1. one', '1.'],
       ['12. twelve', '12.'],
       ['a. alpha', 'a.'],
-      ['A. cap', 'A.'],
-      ['I. roman', 'I.'],
       ['ii. lower roman', 'ii.'],
-    ]
-    for (const [raw, marker] of cases) {
-      const m = raw.match(listItemPlugin.tokens[0].pattern)!
-      const token = createToken('list-item', raw, [m[1] ?? '', m[2] ?? '', m[3] ?? ''])
-      const el = renderPlugin(listItemPlugin, token, createContext())
-      expect(el.dataset.raw, raw).toBe(raw)
-      expect(el.children[0].textContent, raw).toBe(marker + ' ')
+    ] as const) {
+      expect(decorate(raw).spans, raw).toEqual([
+        { kind: 'mark', from: 0, to: marker.length + 1, cls: 'wn-list-item-marker' },
+      ])
     }
   })
 
-  it('static path mirrors the DOM marker display', () => {
+  it('static path shows the same marker display', () => {
     const bullet = listItemPlugin.renderToHTML!(
       createToken('list-item', '- milk', ['', '-', 'milk']),
       { renderInline: (t: string) => t },
@@ -199,33 +153,6 @@ describe('listItemPlugin rendering', () => {
     )
     expect(ordered).toContain('>3. </span>')
     expect(ordered).toContain('data-raw="3. three"')
-  })
-
-  it('renders empty content', () => {
-    const token = createToken('list-item', '- ', ['', '-', ''])
-    const el = renderPlugin(listItemPlugin, token, createContext())
-
-    expect(el.children[1].className).toBe('wn-list-item-content')
-    expect(el.children[1].textContent).toBe('')
-  })
-
-  it('renders inline markdown within content when renderInline is provided', () => {
-    const token = createToken('list-item', '- **bold** text', ['', '-', '**bold** text'])
-    const inlineFragment = document.createDocumentFragment()
-    const boldEl = document.createElement('span')
-    boldEl.className = 'wn-bold'
-    boldEl.textContent = 'bold'
-    inlineFragment.appendChild(boldEl)
-
-    const context = createContext({
-      renderInline: (_text: string) => inlineFragment,
-    })
-
-    const el = renderPlugin(listItemPlugin, token, context)
-
-    expect(el.children[1].className).toBe('wn-list-item-content')
-    expect(el.children[1].childNodes).toHaveLength(1)
-    expect(el.children[1].childNodes[0]).toBe(boldEl)
   })
 })
 

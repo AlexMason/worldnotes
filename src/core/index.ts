@@ -7,6 +7,10 @@ export { tokenizeLine, scanInline, tokenizeDocument } from './tokenizer'
 // ─── Document model (block pass) ──────────────────────────────────────────
 export { buildDocument, regionAt } from './document'
 
+// ─── Editor decorations (DOM-free walker over plugin `decorate`) ────────────
+export { decorateDocument } from './decorate'
+export type { DecoratedDocument, PlacedSpan } from './decorate'
+
 // ─── Static HTML Renderer (reader engine — DOM-free) ─────────────────────────
 export {
   renderLineToHTML,
@@ -28,12 +32,20 @@ export type {
   UIPlugin,
   PageStore,
   PageSuggestion,
+  PageMoveResult,
   ImageUploader,
   ImageFetcher,
   PageExistenceResolver,
   PageTitleResolver,
-  EditorContext,
+  LinkContext,
   StaticRenderContext,
+  DecorateContext,
+  DecorationSpan,
+  WidgetSpec,
+  TextSelection,
+  TextEdit,
+  TextCommand,
+  PluginKeyBinding,
   EditorOptions,
   EditorInstance,
   ToastType,
@@ -42,18 +54,13 @@ export type {
   ToastOptions,
 } from './types'
 
-// ─── Content model ────────────────────────────────────────────────────────────
-export { createPageBuffers } from './page-buffers'
-export type { PageBuffers, PageBuffersOptions } from './page-buffers'
+// ─── Page store ───────────────────────────────────────────────────────────────
 export { createMemoryPageStore } from './memory-page-store'
 export type { MemoryPageStore } from './memory-page-store'
 
-// ─── Undo/Redo ────────────────────────────────────────────────────────────────
-export { EditorHistory } from './editor-history'
-export type { EditorHistoryOptions } from './editor-history'
-
 // ─── Built-in plugins ─────────────────────────────────────────────────────────
-export { defaultPlugins } from './plugins/defaults'
+export { defaultPlugins, defaultUiPlugins } from './plugins/defaults'
+export { PluginRegistry } from './plugin-registry'
 export { wikiLinkPlugin } from './plugins/wikiLink'
 export { headingsPlugin } from './plugins/headings'
 export {
@@ -73,3 +80,4 @@ export { tablePlugin } from './plugins/table'
 
 // ─── Notifications ────────────────────────────────────────────────────────────
 export { createNotificationSystem } from './notifications'
+export type { NotificationSystem } from './notifications'

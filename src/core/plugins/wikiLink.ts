@@ -1,7 +1,6 @@
 import type {
   ContentPlugin,
   Token,
-  EditorContext,
   StaticRenderContext,
   LinkRewriteContext,
   LinkContext,
@@ -60,21 +59,6 @@ export const wikiLinkPlugin: ContentPlugin = {
     },
   ],
 
-  render(token: Token, context: EditorContext): HTMLElement {
-    const { page, display } = parseWikiLink(token.groups[0] ?? '')
-    const address = wikiLinkAddress(page, context.linkBase)
-
-    // data-page carries the root-absolute address — editor-navigation folds
-    // it via navTargetToSlug on click, link-existence-sync on re-class.
-    const el = document.createElement('span')
-    el.className = wikiLinkClass(address, context.pageExists)
-    el.dataset.page = address
-    el.dataset.raw = token.raw
-    el.textContent = display
-
-    return el
-  },
-
   // Static (reader) surface: foldable targets become real anchors so the
   // zero-JS read path can navigate; href safety rides on validateSlug's
   // charset (AGENTS.md slug policy). Non-foldable targets (e.g. `[[中文]]`)
@@ -103,12 +87,6 @@ export const wikiLinkPlugin: ContentPlugin = {
       { kind: 'mark', from, to, cls: link.cls, attrs },
       { kind: 'hide', from: to, to: end },
     ]
-  },
-
-  onNavigate(token: Token, context: EditorContext): true {
-    const { page } = parseWikiLink(token.groups[0] ?? '')
-    context.navigate(wikiLinkAddress(page, context.linkBase))
-    return true // suppress default — we handle it
   },
 
   // Page moves: rewrite only links that resolved to a moved page AND no

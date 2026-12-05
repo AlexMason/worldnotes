@@ -1,7 +1,6 @@
 import type {
   ContentPlugin,
   Token,
-  EditorContext,
   TextCommand,
   TextEdit,
   TextSelection,
@@ -26,54 +25,12 @@ function displayMarker(marker: string): string {
   return isBulletMarker(marker) ? '•' : marker
 }
 
-function renderListItem(token: Token, context: EditorContext): HTMLElement {
-  const indent = token.groups[0] ?? ''
-  const marker = token.groups[1] ?? '-'
-  const contentText = token.groups[2] ?? ''
-
-  const wrapper = document.createElement('span')
-  wrapper.className = 'wn-list-item'
-  wrapper.dataset.raw = token.raw
-
-  if (indent) {
-    const indentSpan = document.createElement('span')
-    indentSpan.className = 'wn-list-item-indent'
-    indentSpan.setAttribute('aria-hidden', 'true')
-    indentSpan.textContent = indent
-    wrapper.appendChild(indentSpan)
-  }
-
-  const markerSpan = document.createElement('span')
-  markerSpan.className = 'wn-list-item-marker'
-  markerSpan.setAttribute('aria-hidden', 'true')
-  // D2: bullet markers display •; ordered markers display as typed (D1).
-  // Source fidelity lives in the wrapper's data-raw, not in this glyph.
-  markerSpan.textContent = displayMarker(marker) + ' '
-  wrapper.appendChild(markerSpan)
-
-  const contentSpan = document.createElement('span')
-  contentSpan.className = 'wn-list-item-content'
-
-  if (context.renderInline) {
-    contentSpan.appendChild(context.renderInline(contentText))
-  } else {
-    contentSpan.textContent = contentText
-  }
-
-  wrapper.appendChild(contentSpan)
-  return wrapper
-}
-
 export const listItemPlugin: ContentPlugin = {
   name: 'list-item',
   version: '1.0.0',
   kind: 'content',
 
   tokens: [{ type: 'list-item', pattern: LIST_ITEM_RE }],
-
-  render(token: Token, context: EditorContext): HTMLElement {
-    return renderListItem(token, context)
-  },
 
   renderToHTML(token: Token, context: StaticRenderContext): string {
     const indent = token.groups[0] ?? ''
@@ -128,8 +85,8 @@ export const listItemPlugin: ContentPlugin = {
 type CommandContext = Parameters<TextCommand>[2]
 
 /**
- * The caret's list line, or null. The caret is the selection start (today's
- * contenteditable behaviour). Bails INSIDE block regions: a fenced shell
+ * The caret's list line, or null. The caret is the selection start. Bails
+ * INSIDE block regions: a fenced shell
  * sample `1. install pkg` is NOT a list item, and Tab/Enter must never splice
  * markers into or dedent real code (review B5).
  */

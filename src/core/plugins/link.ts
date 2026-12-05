@@ -1,7 +1,6 @@
 import type {
   ContentPlugin,
   Token,
-  EditorContext,
   StaticRenderContext,
   LinkRewriteContext,
   LinkContext,
@@ -52,9 +51,9 @@ function resolveLink(url: string, links: LinkContext): ResolvedLink | null {
  *   internal + foldable   → <a class="wn-wiki-link" href="/{slug}">
  *   internal + unfoldable → escaped literal source
  *
- * The interactive DOM path keeps spans + onNavigate for internal targets
- * (clicks are intercepted before they could navigate the editor away);
- * external hrefs are gated by the same policy as defense-in-depth.
+ * The editor (`decorate`) takes the same decision through `resolveLink`;
+ * link clicks are handled by the CM6 surface (cm6/view.ts), which re-gates
+ * external hrefs with the same policy as defense-in-depth.
  */
 export const linkPlugin: ContentPlugin = {
   name: 'link',
@@ -62,45 +61,6 @@ export const linkPlugin: ContentPlugin = {
   kind: 'content',
 
   tokens: [{ type: 'link', pattern: /\[([^\]]+)\]\(([^)]+)\)/ }],
-
-  render(token: Token, context: EditorContext): HTMLElement | Text {
-    const text = token.groups[0] ?? ''
-    const url = token.groups[1] ?? ''
-    const kind = classifyLinkTarget(url)
-
-    if (kind === 'internal') {
-      // Internal wiki page link — reuses wiki-link styling.
-      // NOTE: data-page carries the RAW author target (e.g. '/Blog/Post'),
-      // which for markdown links already has root semantics (unlike wiki
-      // links, there is no page-relative resolution) — navigation folds it
-      // via navTargetToSlug in editor-navigation before anything is keyed.
-      const el = document.createElement('span')
-      el.className = wikiLinkClass(url, context.pageExists)
-      el.dataset.page = url
-      el.dataset.raw = token.raw
-      el.textContent = text
-      return el
-    }
-
-    if (kind === 'external' && !isSafeHref(url)) {
-      // Defense-in-depth on the edit surface: never mint an unsafe href.
-      return document.createTextNode(token.raw)
-    }
-
-    // External / same-doc link
-    const el = document.createElement('a')
-    el.className = 'wn-link'
-    el.href = url
-    if (kind === 'external' && isHttpish(url)) {
-      el.target = '_blank'
-      el.rel = 'noopener noreferrer nofollow'
-    } else if (kind === 'external') {
-      el.rel = 'noopener noreferrer'
-    }
-    el.dataset.raw = token.raw
-    el.textContent = text
-    return el
-  },
 
   renderToHTML(token: Token, context: StaticRenderContext): string {
     const text = token.groups[0] ?? ''
@@ -145,13 +105,6 @@ export const linkPlugin: ContentPlugin = {
       { kind: 'mark', from: 1, to: labelEnd, cls, attrs },
       { kind: 'hide', from: labelEnd, to: token.raw.length },
     ]
-  },
-
-  onNavigate(token: Token, context: EditorContext): boolean | void {
-    const url = token.groups[1] ?? ''
-    if (classifyLinkTarget(url) !== 'internal') return false
-    context.navigate(url)
-    return true // suppress default — we handle navigation
   },
 
   // Page moves: internal targets keep root semantics (no link base), so only

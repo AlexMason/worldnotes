@@ -134,11 +134,10 @@ export function renderDocumentToHTML(
  * Render a document MODEL (block-pass output) as an HTML string.
  *
  * Block regions get their line divs wrapped in the region's wrapper element
- * — the same generic grouping the editor DOM performs in line-renderer.ts,
- * so parity between surfaces is structural. HARD RULE: wrapper inner HTML is
- * joined with '' (no whitespace text nodes between line divs) — under the
- * reader's inherited `pre-wrap` any inter-div whitespace materializes as a
- * blank line AND desyncs extractContentText/rawNodeLength on the editor.
+ * (the editor applies the same wrapper/line classes per line through the
+ * decorate walker). HARD RULE: wrapper inner HTML is joined with '' (no
+ * whitespace text nodes between line divs) — under the reader's inherited
+ * `pre-wrap` any inter-div whitespace materializes as a blank line.
  */
 export function renderDocModelToHTML(
   doc: DocModel,
@@ -203,7 +202,7 @@ export function renderDocumentHtml(
   links: LinkContext = {},
 ): string {
   // The block pass (buildDocument) is part of THE pipeline — both this
-  // reader entry and the editor's renderLines must go through it, or the
+  // reader entry and the editor's decorate walker go through it, or the
   // surfaces drift.
   return renderDocModelToHTML(buildDocument(markdown, plugins), plugins, links)
 }

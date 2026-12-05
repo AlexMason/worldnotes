@@ -277,17 +277,17 @@ describe('link clicks', () => {
   }
 
   it('navigates from a collapsed line, or with Mod on the active line', () => {
-    const onNavigate = vi.fn()
-    mount('go [[Some Page]]\nother', { onNavigate })
+    const onOpenPage = vi.fn()
+    mount('go [[Some Page]]\nother', { onOpenPage })
     caret(20)
     expect(click(host!.querySelector('.wn-wiki-link')!).defaultPrevented).toBe(true)
-    expect(onNavigate).toHaveBeenCalledExactlyOnceWith('Some Page')
-    onNavigate.mockClear()
+    expect(onOpenPage).toHaveBeenCalledExactlyOnceWith('Some Page')
+    onOpenPage.mockClear()
     caret(3)
     click(host!.querySelector('.wn-wiki-link')!)
-    expect(onNavigate).not.toHaveBeenCalled()
+    expect(onOpenPage).not.toHaveBeenCalled()
     click(host!.querySelector('.wn-wiki-link')!, { ctrlKey: true })
-    expect(onNavigate).toHaveBeenCalledExactlyOnceWith('Some Page')
+    expect(onOpenPage).toHaveBeenCalledExactlyOnceWith('Some Page')
   })
 
   it('opens external links only with Mod, isolated from the opener', () => {

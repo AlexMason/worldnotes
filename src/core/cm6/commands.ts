@@ -45,7 +45,8 @@ export function selectionInBlock(state: EditorState, blocks: BlockRegion[]): boo
   const first = state.doc.lineAt(from).number - 1
   const last = state.doc.lineAt(to).number - 1
   return blocks.some(
-    (b) => (first >= b.startLine && first <= b.endLine) || (last >= b.startLine && last <= b.endLine),
+    (b) =>
+      (first >= b.startLine && first <= b.endLine) || (last >= b.startLine && last <= b.endLine),
   )
 }
 
@@ -68,7 +69,11 @@ export function formatCommand(blocksOf: BlocksOf, open: string, close: string = 
     const { from, to } = state.selection.main
     const r = toggleWrap(text, from, to, open, close)
     if (r.text === text) return true
-    applyTextEdit(view, editFromText(text, r.text, { anchor: r.start, head: r.end }), 'input.format')
+    applyTextEdit(
+      view,
+      editFromText(text, r.text, { anchor: r.start, head: r.end }),
+      'input.format',
+    )
     return true
   }
 }

@@ -1,43 +1,12 @@
 import type {
   ContentPlugin,
   Token,
-  EditorContext,
   StaticRenderContext,
   DecorateContext,
   DecorationSpan,
 } from '../types'
 
 import { escapeHTML } from '../escape'
-
-/**
- * Helper: wrap inner text with dimmed punctuation markers on either side.
- *
- * @param cls    - CSS class for the outer wrapper span
- * @param marker - The punctuation character(s) shown before the text (and after it, unless `close` is given)
- * @param inner  - The text content between the markers
- * @param close  - Closing marker when it differs from the opening one (`<u>` … `</u>`)
- */
-export function withPunct(
-  cls: string,
-  marker: string,
-  inner: string,
-  close: string = marker,
-): HTMLElement {
-  const wrap = document.createElement('span')
-  wrap.className = cls
-
-  const p = (t: string) => {
-    const s = document.createElement('span')
-    s.className = 'wn-punct'
-    s.textContent = t
-    return s
-  }
-
-  wrap.appendChild(p(marker))
-  wrap.appendChild(document.createTextNode(inner))
-  wrap.appendChild(p(close))
-  return wrap
-}
 
 function withPunctHTML(cls: string, marker: string, inner: string): string {
   const escapedMarker = escapeHTML(marker)
@@ -73,9 +42,6 @@ export const boldPlugin: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'bold', pattern: /\*\*([^*]+)\*\*/ }],
-  render(token: Token, _ctx: EditorContext): HTMLElement {
-    return withPunct('wn-bold', '**', token.groups[0] ?? '')
-  },
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     return withPunctHTML('wn-bold', '**', token.groups[0] ?? '')
   },
@@ -93,9 +59,6 @@ export const italicPlugin: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'italic', pattern: /\*([^*]+)\*/ }],
-  render(token: Token, _ctx: EditorContext): HTMLElement {
-    return withPunct('wn-italic', '*', token.groups[0] ?? '')
-  },
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     return withPunctHTML('wn-italic', '*', token.groups[0] ?? '')
   },
@@ -113,25 +76,6 @@ export const inlineCodePlugin: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'inline-code', pattern: /`([^`]+)`/ }],
-  render(token: Token, _ctx: EditorContext): HTMLElement {
-    const wrap = document.createElement('span')
-    wrap.className = 'wn-inline-code'
-
-    const p = (t: string) => {
-      const s = document.createElement('span')
-      s.className = 'wn-punct'
-      s.textContent = t
-      return s
-    }
-
-    wrap.appendChild(p('`'))
-    const code = document.createElement('span')
-    code.className = 'wn-code-text'
-    code.textContent = token.groups[0] ?? ''
-    wrap.appendChild(code)
-    wrap.appendChild(p('`'))
-    return wrap
-  },
   renderToHTML(token: Token, _ctx: StaticRenderContext): string {
     const code = escapeHTML(token.groups[0] ?? '')
     return `<span class="wn-inline-code"><span class="wn-punct">\`</span><span class="wn-code-text">${code}</span><span class="wn-punct">\`</span></span>`
@@ -150,28 +94,6 @@ export const blockquotePlugin: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'blockquote', pattern: /^(> )(.*)$/ }],
-  render(token: Token, context: EditorContext): HTMLElement {
-    const wrap = document.createElement('span')
-    wrap.className = 'wn-blockquote'
-
-    const punct = document.createElement('span')
-    punct.className = 'wn-punct'
-    punct.textContent = '> '
-
-    const content = document.createElement('span')
-    content.className = 'wn-blockquote-text'
-
-    const contentText = token.groups[1] ?? ''
-    if (context.renderInline) {
-      content.appendChild(context.renderInline(contentText))
-    } else {
-      content.textContent = contentText
-    }
-
-    wrap.appendChild(punct)
-    wrap.appendChild(content)
-    return wrap
-  },
   renderToHTML(token: Token, context: StaticRenderContext): string {
     const contentText = token.groups[1] ?? ''
     const inner = context.renderInline(contentText)
@@ -196,12 +118,6 @@ export const hrPlugin: ContentPlugin = {
   version: '1.0.0',
   kind: 'content' as const,
   tokens: [{ type: 'hr', pattern: /^---+$/ }],
-  render(_token: Token, _ctx: EditorContext): HTMLElement {
-    const el = document.createElement('span')
-    el.className = 'wn-hr'
-    el.textContent = '---'
-    return el
-  },
   renderToHTML(_token: Token, _ctx: StaticRenderContext): string {
     return '<span class="wn-hr">---</span>'
   },

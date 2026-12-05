@@ -251,10 +251,22 @@ describe('image drop', () => {
 
   it('leaves a drop with no images to CM6 (nothing is uploaded)', async () => {
     const { uploader, editorDiv } = await mount()
-    // CM6's own drop handling needs layout happy-dom lacks; it logs, not throws.
-    vi.spyOn(console, 'error').mockImplementation(() => undefined)
-    dropFiles(editorDiv, [new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' })])
-    expect(uploader).not.toHaveBeenCalled()
+    // CM6 reads dropped files as text, then places them via layout happy-dom
+    // lacks; a reader that never completes keeps that async tail out of the run.
+    const read = vi.fn()
+    vi.stubGlobal(
+      'FileReader',
+      class {
+        readAsText = read
+      },
+    )
+    try {
+      dropFiles(editorDiv, [new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' })])
+      expect(read).toHaveBeenCalledTimes(1)
+      expect(uploader).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('makes the editor a drop target for files only when an uploader exists', async () => {

@@ -183,13 +183,6 @@ async function mountEditor(
   const dom = createEditorDOM(container, options.theme, options.themeAppend)
   const notifications = createNotificationSystem(dom.container)
 
-  // The CM6 view replaces the contenteditable surface inside the column;
-  // CM6 shows its own `.wn-placeholder` inside the empty document.
-  const host = document.createElement('div')
-  host.className = 'wn-cm-host'
-  dom.editorDiv.replaceWith(host)
-  dom.placeholder.remove()
-
   // ── Link state ────────────────────────────────────────────────────────
   // A fresh `pageExists` identity per existence answer: the walker memoises
   // on it, so a new identity is what makes the refresh re-class links.
@@ -219,9 +212,8 @@ async function mountEditor(
   const seed = (page: string): string => seedContentFor(page, options.homeSlug)
 
   // ── Initial page (before the view exists: one paint) ───────────────────
-  const initialText =
-    options.initialContent ?? (await pageStore.load(shown)) ?? seed(shown)
-  const view = new EditorView({ parent: host, state: sessions.fresh(shown, initialText) })
+  const initialText = options.initialContent ?? (await pageStore.load(shown)) ?? seed(shown)
+  const view = new EditorView({ parent: dom.cmHost, state: sessions.fresh(shown, initialText) })
 
   /** The live state of `page`: the view's for the shown page, else its session. */
   const stateOf = (page: string): EditorState | undefined =>
@@ -416,7 +408,7 @@ async function mountEditor(
     },
     onSelectionChange: () => toolbar.schedule(),
     onLinkField: () => void link.open(),
-    onNavigate: navigate,
+    onOpenPage: navigate,
     onSave: () => void save.saveNow(),
     ...(upload && {
       onPasteImages: (images: ImageInput[]) => void runImages(images),
