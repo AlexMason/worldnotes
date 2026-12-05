@@ -51,27 +51,32 @@ All steps must pass.
   `src/server/**` may import DOM-free parts of `src/core` (guarded by the
   node smoke test).
 - **Single renderer:** the read path and the editor share one engine —
-  `src/core/static-renderer.ts` (plugin `renderToHTML`) renders the reader,
-  `src/core/renderer.ts` (plugin `render()`) renders the editor DOM, both
-  over `src/core/tokenizer.ts` + `src/core/document.ts` (block pass for
-  multi-line regions: fences, tables) + `src/core/plugins/`. There is no
-  markdown-it. Any grammar change happens ONLY in `src/core/plugins/` and,
-  for multi-line constructs, through a declarative `BlockDef` (detection +
-  metadata; no structural render hooks — renderers group region lines
-  generically). href/src safety
-  (`isSafeHref`, `isSafeImageUrl`) lives inside the plugins because their
-  string output is served to anonymous readers. The sanctioned divergences:
-  internal links emit `<a href="/slug">` statically (zero-JS reader) but
-  `<span data-page>` in the editable DOM (clicks intercepted via
-  `onNavigate`), and reader CSS hides image punctuation — pinned by
-  `src/core/__tests__/surface-parity.test.ts` (compares trees, not styles).
-- **Text fidelity:** block-region lines render byte-exact DOM text (fences,
-  pipes, dashes stay as dimmed/zero-sized text); `data-raw` belongs to
-  token spans only (wiki links, list-item wrappers) and NEVER to a
-  `div[data-line]` (the data-raw branch in content-text.ts swallows the line
-  separator). `src/core/content-text.ts` is the single DOM↔source model
-  shared by input serialization and caret math; the corpus property test
-  must stay green with any grammar change.
+  `src/core/static-renderer.ts` (plugin `renderToHTML`) renders the reader;
+  the CodeMirror 6 editor (`src/core/editor.ts`, `src/core/cm6/`) shows the
+  markdown source decorated by plugin `decorate()` spans, gathered by the
+  walker in `src/core/decorate.ts` and mapped to CM6 decorations by
+  `src/core/cm6/live-preview.ts`; both run over `src/core/tokenizer.ts` +
+  `src/core/document.ts` (block pass for multi-line regions: fences,
+  tables) + `src/core/plugins/`. There is no markdown-it. Any grammar
+  change happens ONLY in `src/core/plugins/` (one decision site per token:
+  `decorate` next to `renderToHTML`, sharing helpers) and, for multi-line
+  constructs, through a declarative `BlockDef` (detection + metadata; no
+  structural render hooks — region lines are grouped generically).
+  href/src safety (`isSafeHref`, `isSafeImageUrl`) lives inside the plugins
+  because their string output is served to anonymous readers and their
+  spans drive editor link clicks and images. The sanctioned divergences:
+  internal links emit `<a href="/slug">` statically (zero-JS reader) but a
+  `data-page` span in the editor (clicks handled in `cm6/view.ts`), editor
+  table columns get proportional widths, and `BlockDef.inactiveLineClass`
+  is editor-only — collapsed-text and class parity with the reader is
+  pinned by the parity tests in `src/core/__tests__/`.
+- **Text fidelity:** the editor document is the exact markdown source;
+  decorations only hide, dim, mark or replace ranges for display, never
+  change text. Plugin key handling is pure `keymap` `TextCommand`s
+  (`src/core/text-edit.ts`; no DOM or CM6 imports, so `plugins/defaults`
+  stays loadable by the server), and every edit the editor defines itself
+  is a `TextEdit` dispatched as one minimal CM6 change — never a
+  whole-document replace.
 - Slug policy lives in `src/shared/slug.ts` — change it, the DB `CHECK` in
   `migrations/001_init.sql`, and both route/SSR layers together. SECURITY:
   `SEGMENT_RE`'s charset is also what makes wiki-link `href="/{slug}"`
