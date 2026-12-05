@@ -2,6 +2,9 @@ import type {
   ContentPlugin,
   Token,
   EditorContext,
+  TextCommand,
+  TextEdit,
+  TextSelection,
   StaticRenderContext,
   DecorateContext,
   DecorationSpan,
@@ -14,7 +17,7 @@ import {
   isBulletMarker,
   nextMarker,
 } from '../editor-indentation'
-import { getLineOffset } from '../caret-offset'
+import { blockAtLine, lineAt, lineStarts } from '../text-edit'
 
 import { escapeHTML, escapeAttr } from '../escape'
 
@@ -111,151 +114,73 @@ export const listItemPlugin: ContentPlugin = {
     return out
   },
 
-  onKeydown(event: KeyboardEvent, context: EditorContext): { cursorOffset: number } | false | void {
-    // Pure Tab / Shift+Tab / Enter only — modifier chords belong to the
-    // editing keymap (and browser conventions), never list mechanics.
-    if (event.ctrlKey || event.metaKey || event.altKey) return
-    if (event.key === 'Tab' && !event.shiftKey) {
-      return handleTab(context)
-    }
-    if (event.key === 'Tab' && event.shiftKey) {
-      return handleShiftTab(context)
-    }
-    if (event.key === 'Enter') {
-      return handleEnter(context)
-    }
-  },
+  // Pure Tab / Shift+Tab / Enter only — modifier chords belong to the
+  // editing keymap (and browser conventions), never list mechanics.
+  keymap: [
+    { key: 'Enter', run: listEnter },
+    { key: 'Tab', run: listTab },
+    { key: 'Shift-Tab', run: listShiftTab },
+  ],
 }
 
-// ── Keydown handlers ───────────────────────────────────────────────────────────
+// ── Key commands ───────────────────────────────────────────────────────────────
+
+type CommandContext = Parameters<TextCommand>[2]
 
 /**
- * Shared keydown preamble: resolve the caret's line, editor root, and list
- * parse — or bail.
- *
- * Bails INSIDE block regions (region line divs carry data-block): a fenced
- * shell sample `1. install pkg` is NOT a list item, and Tab/Enter must never
- * splice markers into or dedent real code (review B5).
- *
- * Walks to the [contenteditable] root instead of `parentElement`: with block
- * wrappers a line div's parent is no longer the editor root, and the old
- * assumption silently region-scoped the caret offset.
+ * The caret's list line, or null. The caret is the selection start (today's
+ * contenteditable behaviour). Bails INSIDE block regions: a fenced shell
+ * sample `1. install pkg` is NOT a list item, and Tab/Enter must never splice
+ * markers into or dedent real code (review B5).
  */
-interface ListLineTarget {
-  editorEl: HTMLElement
-  lineIndex: number
-  cursorOffset: number
-  lineText: string
-  raw: string
-  parsed: NonNullable<ReturnType<typeof parseListItem>>
-}
-
-function resolveListLine(context: EditorContext): ListLineTarget | null {
-  const page = context.getCurrentPage()
-  if (!(page in context.getWorld())) return null
-
-  const sel = window.getSelection()
-  if (!sel || !sel.rangeCount) return null
-
-  const range = sel.getRangeAt(0)
-  let node: Node | null = range.startContainer
-  while (node && !(node instanceof HTMLElement && node.dataset.line !== undefined)) {
-    node = node.parentNode
-  }
-  if (!node || !(node instanceof HTMLElement)) return null
-  if (node.dataset.block !== undefined) return null // inside a block region
-
-  const editorEl = node.closest('[contenteditable="true"]') as HTMLElement | null
-  if (!editorEl) return null
-
-  const lineIndex = parseInt(node.dataset.line ?? '0', 10)
-  const cursorOffset = getLineOffset(editorEl)
-
-  const raw = context.getPageText(page)
-  const lineText = raw.split('\n')[lineIndex] ?? ''
+function resolveListLine(text: string, sel: TextSelection, ctx: CommandContext) {
+  const caret = Math.min(sel.anchor, sel.head)
+  const starts = lineStarts(text)
+  const line = lineAt(starts, caret)
+  const lineStart = starts[line]!
+  const lineEnd = line + 1 < starts.length ? starts[line + 1]! - 1 : text.length
+  const lineText = text.slice(lineStart, lineEnd)
   const parsed = parseListItem(lineText)
-  if (!parsed) return null
-
-  return { editorEl, lineIndex, cursorOffset, lineText, raw, parsed }
+  if (!parsed || blockAtLine(text, line, ctx.plugins)) return null
+  return { caret, lineStart, lineEnd, lineText, parsed }
 }
 
-function handleTab(context: EditorContext): { cursorOffset: number } | false {
-  const target = resolveListLine(context)
-  if (!target) return false
-  const { lineIndex, cursorOffset } = target
+const caretEdit = (from: number, to: number, insert: string, caret: number): TextEdit => ({
+  from,
+  to,
+  insert,
+  selection: { anchor: caret, head: caret },
+})
 
-  const page = context.getCurrentPage()
-  const lines = target.raw.split('\n')
-  lines[lineIndex] = indentLine(lines[lineIndex] ?? '')
-  context.setPageText(page, lines.join('\n'))
-
-  return { cursorOffset: cursorOffset + 2 }
+function listTab(text: string, sel: TextSelection, ctx: CommandContext): TextEdit | null {
+  const t = resolveListLine(text, sel, ctx)
+  if (!t) return null
+  return caretEdit(t.lineStart, t.lineEnd, indentLine(t.lineText), t.caret + 2)
 }
 
-function handleShiftTab(context: EditorContext): { cursorOffset: number } | false {
-  const target = resolveListLine(context)
-  if (!target) return false
-  const { lineIndex, cursorOffset, raw } = target
-
-  const page = context.getCurrentPage()
-  const lines = raw.split('\n')
-  const dedented = dedentLine(lines[lineIndex] ?? '')
-  if (dedented === null) return { cursorOffset }
-
-  lines[lineIndex] = dedented
-  context.setPageText(page, lines.join('\n'))
-
-  const lineStart = getLineStart(raw, lineIndex)
-  return { cursorOffset: Math.max(lineStart, cursorOffset - 2) }
+function listShiftTab(text: string, sel: TextSelection, ctx: CommandContext): TextEdit | null {
+  const t = resolveListLine(text, sel, ctx)
+  if (!t) return null
+  const dedented = dedentLine(t.lineText)
+  // Level 0: consumed, nothing changes.
+  if (dedented === null) return caretEdit(t.caret, t.caret, '', t.caret)
+  return caretEdit(t.lineStart, t.lineEnd, dedented, Math.max(t.lineStart, t.caret - 2))
 }
 
-function handleEnter(context: EditorContext): { cursorOffset: number } | false {
-  const target = resolveListLine(context)
-  if (!target) return false
-  const { lineIndex, cursorOffset, lineText, raw, parsed } = target
-
-  const page = context.getCurrentPage()
-  const lines = raw.split('\n')
-
-  const lineStart = getLineStart(raw, lineIndex)
-  const cursorPosInLine = cursorOffset - lineStart
-  const clamped = Math.max(0, Math.min(cursorPosInLine, lineText.length))
+function listEnter(text: string, sel: TextSelection, ctx: CommandContext): TextEdit | null {
+  const t = resolveListLine(text, sel, ctx)
+  if (!t) return null
+  const { parsed, lineStart, lineEnd } = t
+  // Empty item ends the list: the line becomes blank.
+  if (parsed.content.trim() === '') return caretEdit(lineStart, lineEnd, '', lineStart)
 
   const prefix = parsed.indent + parsed.marker + ' '
-
-  if (parsed.content.trim() === '') {
-    lines.splice(lineIndex, 1, '')
-    context.setPageText(page, lines.join('\n'))
-    return { cursorOffset: lineStart }
-  }
-
-  const contentOffset = Math.max(0, clamped - prefix.length)
-  const leftContent = parsed.content.slice(0, contentOffset)
-  const rightContent = parsed.content.slice(contentOffset)
-  const newFirstLine = prefix + leftContent
+  const contentOffset = Math.max(0, t.caret - lineStart - prefix.length)
+  const first = prefix + parsed.content.slice(0, contentOffset)
   // Continuation increments ordered markers (1.→2., a.→b., iv.→v.); the
   // split-off line is the NEXT item, not a duplicate of the current one.
-  const newSecondLine = parsed.indent + nextMarker(parsed.marker) + ' ' + rightContent
-
-  lines.splice(lineIndex, 1, newFirstLine, newSecondLine)
-  const newRaw = lines.join('\n')
-  context.setPageText(page, newRaw)
-
-  const newLineStart = getLineStart(newRaw, lineIndex + 1)
-  return { cursorOffset: newLineStart + newSecondLine.length }
-}
-
-// ── Helpers ────────────────────────────────────────────────────────────────────
-
-function getLineStart(text: string, lineIndex: number): number {
-  if (lineIndex === 0) return 0
-  let count = 0
-  let pos = 0
-  while (count < lineIndex) {
-    pos = text.indexOf('\n', pos)
-    if (pos === -1) return text.length
-    pos++
-    count++
-  }
-  return pos
+  const second =
+    parsed.indent + nextMarker(parsed.marker) + ' ' + parsed.content.slice(contentOffset)
+  const insert = first + '\n' + second
+  return caretEdit(lineStart, lineEnd, insert, lineStart + insert.length)
 }

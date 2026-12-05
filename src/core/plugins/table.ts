@@ -31,6 +31,7 @@ import type {
   BlockHelpers,
 } from '../types'
 import { escapeHTML } from '../escape'
+import { nextCell, nextRowSameColumn, prevCell } from './table-ops'
 
 type Align = 'left' | 'center' | 'right' | null
 
@@ -256,6 +257,13 @@ export const tablePlugin: ContentPlugin = {
   kind: 'content',
   tokens: [],
   blocks: [tableDef],
+
+  // Cell navigation; every command returns null outside a table region.
+  keymap: [
+    { key: 'Tab', run: nextCell },
+    { key: 'Shift-Tab', run: prevCell },
+    { key: 'Enter', run: nextRowSameColumn },
+  ],
 
   /**
    * DOM mirror of rowSegments(): segs.join('|') reconstruction — every segment

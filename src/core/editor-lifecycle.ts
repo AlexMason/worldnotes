@@ -509,6 +509,29 @@ export function createEditorLifecycle(
         }
       }
 
+      // ── Plugin keymap adapter (legacy editor; deleted in step 7) ─────
+      // Runs pure plugin `keymap` TextCommands against the page source.
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'Enter' || e.key === 'Tab')) {
+        const key = e.shiftKey ? `Shift-${e.key}` : e.key
+        const page = state.getCurrentPage()
+        const offsets = page in buffers.getWorld() ? getSelectionOffsets(dom.editorDiv) : null
+        if (offsets) {
+          const text = buffers.getPageText(page)
+          const sel = { anchor: offsets.start, head: offsets.end }
+          for (const binding of contentPlugins.flatMap((p) => p.keymap ?? [])) {
+            if (binding.key !== key) continue
+            const edit = binding.run(text, sel, { plugins: contentPlugins })
+            if (!edit) continue
+            e.preventDefault()
+            const next = text.slice(0, edit.from) + edit.insert + text.slice(edit.to)
+            if (next !== text) buffers.setPageText(page, next)
+            render.render(true, edit.selection.head)
+            saveDebounced()
+            return
+          }
+        }
+      }
+
       if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault()
         insertTextAtSelection('  ')

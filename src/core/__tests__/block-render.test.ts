@@ -161,55 +161,18 @@ describe('cursor-in-block expansion (D3)', () => {
   })
 })
 
-describe('keydown block bail (B5)', () => {
-  function setup(
-    html: string,
-    raw: string,
-    line: string,
-    caret = 2,
-  ): { ctx: EditorContext; cleanup: () => void } {
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true'
-    editorDiv.innerHTML = html
-    document.body.appendChild(editorDiv)
-    const lineEl = editorDiv.querySelector(`[data-line="${line}"]`) as HTMLElement
-    const range = document.createRange()
-    range.setStart(lineEl.firstChild as Text, caret)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const buffers = new Map<string, string>([['home', raw]])
-    const ctx: EditorContext = {
-      navigate: () => undefined,
-      getTrail: () => [],
-      getCurrentPage: () => 'home',
-      getWorld: () => Object.fromEntries(buffers),
-      getPageText: (p) => buffers.get(p) ?? '',
-      setPageText: (p, c) => void buffers.set(p, c),
-    }
-    return { ctx, cleanup: () => editorDiv.remove() }
-  }
+describe('list key command block bail (B5)', () => {
+  const enter = listItemPlugin.keymap!.find((b) => b.key === 'Enter')!.run
+  const plugins = [syntheticPlugin(), listItemPlugin]
 
   it('Enter on a list-looking line INSIDE a block region is ignored', () => {
-    // '- milk' as an expanded fence line (data-block) must not be spliced
-    const { ctx, cleanup } = setup(
-      '<div data-line="0">x</div><div class="w"><div data-line="1" data-block="test-verbatim">- milk</div></div>',
-      'x\n- milk',
-      '1',
-    )
-    const result = listItemPlugin.onKeydown!(new KeyboardEvent('keydown', { key: 'Enter' }), ctx)
-    expect(result).toBeFalsy()
-    expect(ctx.getPageText('home')).toBe('x\n- milk') // untouched
-    cleanup()
+    // '- milk' inside a verbatim region must not be spliced
+    const text = '>>\n- milk'
+    expect(enter(text, { anchor: 5, head: 5 }, { plugins })).toBeNull()
   })
 
   it('Enter on a normal list line still works (no regression)', () => {
-    const { ctx, cleanup } = setup('<div data-line="0">- milk</div>', '- milk', '0')
-    const result = listItemPlugin.onKeydown!(new KeyboardEvent('keydown', { key: 'Enter' }), ctx)
-    expect(result).not.toBeFalsy()
-    expect(ctx.getPageText('home')).toContain('- ')
-    cleanup()
+    const edit = enter('- milk', { anchor: 2, head: 2 }, { plugins })
+    expect(edit).not.toBeNull()
   })
 })

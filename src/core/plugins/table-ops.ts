@@ -1,0 +1,229 @@
+// ─── Table operations — pure TextCommands over pipe tables ───────────────────
+// DOM- and CM6-free: every op reads the full source + selection, finds the
+// table region through the SAME block pass the renderers use (so a pipe line
+// inside a fence is never a table), rebuilds the affected rows and returns a
+// minimal `TextEdit`. Rows keep their own outer-pipe style; the caret lands
+// at the start of the target cell's content. Ops that do not apply, or that
+// would break the table (header/separator row, last column), return null.
+
+import type { TextCommand, TextEdit, TextSelection } from '../types'
+import { blockAtLine, lineAt, lineStarts, minimalChange } from '../text-edit'
+
+type Ctx = Parameters<TextCommand>[2]
+
+interface Row {
+  /** Leading outer segment (text before the first pipe), null without one. */
+  lead: string | null
+  cells: string[]
+  /** Trailing outer segment (text after the last pipe), null without one. */
+  trail: string | null
+}
+
+interface Table {
+  /** Absolute offset of the header line start. */
+  from: number
+  /** Absolute offset of the last row's end. */
+  to: number
+  rows: Row[]
+  columns: number
+  /** Row (0 header, 1 separator) and column under the caret. */
+  row: number
+  col: number
+}
+
+/** Index of the separator row within a table. */
+const SEP = 1
+/** Blank cell body: the caret sits after the first space. */
+const BLANK = '  '
+
+function parseRow(line: string): Row {
+  const cells = line.split('|')
+  const lead = cells.length > 1 && cells[0]!.trim() === '' ? cells.shift()! : null
+  const trail = cells.length > 1 && cells[cells.length - 1]!.trim() === '' ? cells.pop()! : null
+  return { lead, cells, trail }
+}
+
+function rowText(r: Row): string {
+  return (
+    (r.lead === null ? '' : r.lead + '|') +
+    r.cells.join('|') +
+    (r.trail === null ? '' : '|' + r.trail)
+  )
+}
+
+/** Offset of cell `col`'s content start within the row text. */
+function cellOffset(r: Row, col: number): number {
+  let off = r.lead === null ? 0 : r.lead.length + 1
+  const c = Math.max(0, Math.min(col, r.cells.length - 1))
+  for (let k = 0; k < c; k++) off += r.cells[k]!.length + 1
+  const cell = r.cells[c] ?? ''
+  const lead = cell.search(/\S/)
+  return off + (lead === -1 ? Math.min(1, cell.length) : lead)
+}
+
+/** The table under the selection head, or null outside a table region. */
+function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | null {
+  const starts = lineStarts(text)
+  const line = lineAt(starts, sel.head)
+  const region = blockAtLine(text, line, ctx.plugins)
+  if (!region || region.type !== 'table') return null
+  const from = starts[region.startLine]!
+  const to = region.endLine + 1 < starts.length ? starts[region.endLine + 1]! - 1 : text.length
+  const rows = text.slice(from, to).split('\n').map(parseRow)
+  const r = rows[line - region.startLine]!
+  let p = sel.head - starts[line]! - (r.lead === null ? 0 : r.lead.length + 1)
+  let col = 0
+  while (col < r.cells.length - 1 && p > r.cells[col]!.length) p -= r.cells[col++]!.length + 1
+  return { from, to, rows, columns: rows[0]!.cells.length, row: line - region.startLine, col }
+}
+
+/** Replace the table with `rows`, caret at the content start of (row, col). */
+function rewrite(text: string, t: Table, rows: Row[], row: number, col: number): TextEdit {
+  const lines = rows.map(rowText)
+  let caret = t.from
+  for (let k = 0; k < row; k++) caret += lines[k]!.length + 1
+  caret += cellOffset(rows[row]!, col)
+  const change = minimalChange(text.slice(t.from, t.to), lines.join('\n'))
+  return {
+    from: t.from + change.from,
+    to: t.from + change.to,
+    insert: change.insert,
+    selection: { anchor: caret, head: caret },
+  }
+}
+
+/** A blank row shaped like `like` (same outer pipes) with `columns` cells. */
+function blankRow(like: Row, columns: number): Row {
+  return {
+    lead: like.lead === null ? null : '',
+    cells: new Array<string>(columns).fill(BLANK),
+    trail: like.trail === null ? null : '',
+  }
+}
+
+function withRow(text: string, t: Table, at: number, col: number): TextEdit {
+  const rows = t.rows.slice()
+  rows.splice(at, 0, blankRow(rows[at - 1 === SEP ? 0 : at - 1]!, t.columns))
+  return rewrite(text, t, rows, at, col)
+}
+
+/** Insert a blank body row before table row `at` (2 … row count). */
+export function insertRow(text: string, sel: TextSelection, ctx: Ctx, at: number): TextEdit | null {
+  const t = tableAt(text, sel, ctx)
+  if (!t || at <= SEP || at > t.rows.length) return null
+  return withRow(text, t, at, t.col)
+}
+
+/** Delete body row `row`; the header and separator rows are refused. */
+export function deleteRow(
+  text: string,
+  sel: TextSelection,
+  ctx: Ctx,
+  row: number,
+): TextEdit | null {
+  const t = tableAt(text, sel, ctx)
+  if (!t || row <= SEP || row >= t.rows.length) return null
+  const rows = t.rows.filter((_, k) => k !== row)
+  const target = row < rows.length ? row : row - 1 === SEP ? 0 : row - 1
+  return rewrite(text, t, rows, target, t.col)
+}
+
+/** Insert a blank column before column `at` (0 … column count). */
+export function insertColumn(
+  text: string,
+  sel: TextSelection,
+  ctx: Ctx,
+  at: number,
+): TextEdit | null {
+  const t = tableAt(text, sel, ctx)
+  if (!t || at < 0 || at > t.columns) return null
+  const sepCells = t.rows[SEP]!.cells
+  const dashes = sepCells[0]!.startsWith(' ') ? ' --- ' : '---'
+  const rows = t.rows.map((r, k) => {
+    const cells = r.cells.slice()
+    cells.splice(Math.min(at, cells.length), 0, k === SEP ? dashes : BLANK)
+    return { ...r, cells }
+  })
+  return rewrite(text, t, rows, t.row === SEP ? 0 : t.row, at)
+}
+
+/** Delete column `col`; deleting the last remaining column is refused. */
+export function deleteColumn(
+  text: string,
+  sel: TextSelection,
+  ctx: Ctx,
+  col: number,
+): TextEdit | null {
+  const t = tableAt(text, sel, ctx)
+  if (!t || t.columns <= 1 || col < 0 || col >= t.columns) return null
+  const rows = t.rows.map((r) => {
+    if (col >= r.cells.length) return r
+    const cells = r.cells.filter((_, k) => k !== col)
+    if (cells.length === 0) return { ...r, cells: [''] }
+    // One cell without outer pipes has no pipe left: keep it a table row.
+    if (cells.length === 1 && r.lead === null && r.trail === null) {
+      return { lead: '', cells, trail: '' }
+    }
+    return { ...r, cells }
+  })
+  return rewrite(text, t, rows, t.row === SEP ? 0 : t.row, Math.min(col, t.columns - 2))
+}
+
+/** Next cell (row-major, skipping the separator); the last cell appends a row. */
+export function nextCell(text: string, sel: TextSelection, ctx: Ctx): TextEdit | null {
+  const t = tableAt(text, sel, ctx)
+  if (!t) return null
+  if (t.row !== SEP && t.col + 1 < t.rows[t.row]!.cells.length) {
+    return rewrite(text, t, t.rows, t.row, t.col + 1)
+  }
+  const next = t.row === 0 ? SEP + 1 : t.row + 1
+  return next < t.rows.length ? rewrite(text, t, t.rows, next, 0) : withRow(text, t, next, 0)
+}
+
+/** Previous cell (row-major, skipping the separator); stays put at the first. */
+export function prevCell(text: string, sel: TextSelection, ctx: Ctx): TextEdit | null {
+  const t = tableAt(text, sel, ctx)
+  if (!t) return null
+  if (t.row === SEP) return rewrite(text, t, t.rows, 0, t.rows[0]!.cells.length - 1)
+  if (t.col > 0) return rewrite(text, t, t.rows, t.row, t.col - 1)
+  if (t.row === 0) return rewrite(text, t, t.rows, 0, 0)
+  const prev = t.row === SEP + 1 ? 0 : t.row - 1
+  return rewrite(text, t, t.rows, prev, t.rows[prev]!.cells.length - 1)
+}
+
+/** Same column in the next row; the last row appends a row. */
+export function nextRowSameColumn(text: string, sel: TextSelection, ctx: Ctx): TextEdit | null {
+  const t = tableAt(text, sel, ctx)
+  if (!t) return null
+  const next = t.row === 0 ? SEP + 1 : t.row + 1
+  return next < t.rows.length
+    ? rewrite(text, t, t.rows, next, t.col)
+    : withRow(text, t, next, t.col)
+}
+
+/**
+ * Insert a 3-column table (header + one body row) on its own lines after the
+ * caret's line (replacing it when blank), caret in the first header cell.
+ * Null inside block regions (fences, tables).
+ */
+export function insertTable(text: string, sel: TextSelection, ctx: Ctx): TextEdit | null {
+  const starts = lineStarts(text)
+  const line = lineAt(starts, Math.min(sel.anchor, sel.head))
+  if (blockAtLine(text, line, ctx.plugins)) return null
+  const lineStart = starts[line]!
+  const lineEnd = line + 1 < starts.length ? starts[line + 1]! - 1 : text.length
+  const table = `|${BLANK}|${BLANK}|${BLANK}|\n| --- | --- | --- |\n|${BLANK}|${BLANK}|${BLANK}|`
+  const blank = text.slice(lineStart, lineEnd).trim() === ''
+  const from = blank ? lineStart : lineEnd
+  const before = blank ? '' : '\n'
+  // A following non-blank line would otherwise be read as a table row.
+  const nextLine = line + 1 < starts.length ? text.slice(lineEnd + 1).split('\n', 1)[0]! : ''
+  const after = nextLine.trim() === '' ? '' : '\n'
+  const caret = from + before.length + 2
+  return {
+    from,
+    to: lineEnd,
+    insert: before + table + after,
+    selection: { anchor: caret, head: caret },
+  }
+}

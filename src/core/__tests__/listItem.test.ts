@@ -2,6 +2,7 @@
 
 import { describe, it, expect } from 'vitest'
 import { listItemPlugin } from '../plugins/listItem'
+import { defaultPlugins } from '../plugins/defaults'
 import { createPageBuffers } from '../page-buffers'
 import type { Token, EditorContext } from '../types'
 
@@ -264,315 +265,79 @@ describe('listItemPlugin renderToHTML', () => {
   })
 })
 
-// ─── onKeydown Tab ─────────────────────────────────────────────────────────────
+// ─── Key commands ──────────────────────────────────────────────────────────────
 
-describe('listItemPlugin onKeydown', () => {
-  it('returns false for non-list-item line on Tab', () => {
-    const context = createContext()
-    context.setPageText('home', 'hello world')
+describe('listItemPlugin keymap', () => {
+  const plugins = defaultPlugins
+  /** Run the binding for `key` with the caret at `caret`; text + caret after. */
+  function press(key: string, text: string, caret: number) {
+    const binding = listItemPlugin.keymap!.find((b) => b.key === key)!
+    const edit = binding.run(text, { anchor: caret, head: caret }, { plugins })
+    if (!edit) return null
+    return {
+      text: text.slice(0, edit.from) + edit.insert + text.slice(edit.to),
+      caret: edit.selection.head,
+    }
+  }
 
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">hello world</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 0)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Tab' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    document.body.removeChild(editorDiv)
-    expect(result).toBeFalsy()
+  it('Tab on a non-list line does not apply', () => {
+    expect(press('Tab', 'hello world', 0)).toBeNull()
   })
 
-  it('indents a list item on Tab', () => {
-    const context = createContext()
-    context.setPageText('home', '- milk\n- eggs')
+  it('indents a list item on Tab, caret moves with the text', () => {
+    expect(press('Tab', '- milk\n- eggs', 4)).toEqual({ text: '  - milk\n- eggs', caret: 6 })
+  })
 
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">- milk</div><div data-line="1">- eggs</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 4) // after '- mi'
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Tab' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).not.toBeFalsy()
-    const keydownResult = result as { cursorOffset: number }
-    expect(keydownResult.cursorOffset).toBeGreaterThan(0)
-
-    const newRaw = context.getPageText('home')
-    expect(newRaw).toContain('  - milk')
-
-    document.body.removeChild(editorDiv)
+  it('indents only the caret line', () => {
+    expect(press('Tab', '- milk\n- eggs', 9)).toEqual({ text: '- milk\n  - eggs', caret: 11 })
   })
 
   it('dedents a list item on Shift+Tab', () => {
-    const context = createContext()
-    context.setPageText('home', '  - milk\n- eggs')
-
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">  - milk</div><div data-line="1">- eggs</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 6)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).not.toBeFalsy()
-    const newRaw = context.getPageText('home')
-    expect(newRaw).toContain('- milk')
-    expect(newRaw).not.toContain('  - milk')
-
-    document.body.removeChild(editorDiv)
+    expect(press('Shift-Tab', '  - milk\n- eggs', 6)).toEqual({ text: '- milk\n- eggs', caret: 4 })
   })
 
-  it('consumes event but makes no change for list item at level 0 on Shift+Tab', () => {
-    const context = createContext()
-    context.setPageText('home', '- milk')
-
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">- milk</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 2)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    // Should consume the event even though no change is made
-    expect(result).not.toBeFalsy()
-    const newRaw = context.getPageText('home')
-    expect(newRaw).toBe('- milk') // unchanged
-
-    document.body.removeChild(editorDiv)
+  it('Shift+Tab caret never leaves its line', () => {
+    expect(press('Shift-Tab', 'x\n  - milk', 3)).toEqual({ text: 'x\n- milk', caret: 2 })
   })
 
-  // ── Enter key ───────────────────────────────────────────────────────────
-
-  it('auto-continues list item on Enter (splits at cursor)', () => {
-    const context = createContext()
-    context.setPageText('home', '- milk\nplain')
-
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">- milk</div><div data-line="1">plain</div>'
-
-    // cursor after '- ' (before 'milk')
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 2)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Enter' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).not.toBeFalsy()
-    const newRaw = context.getPageText('home')
-    const lines = newRaw.split('\n')
-    expect(lines[0]).toBe('- ')
-    expect(lines[1]).toBe('- milk')
-    expect(lines[2]).toBe('plain')
-
-    document.body.removeChild(editorDiv)
+  it('consumes Shift+Tab at level 0 without changing the text', () => {
+    expect(press('Shift-Tab', '- milk', 2)).toEqual({ text: '- milk', caret: 2 })
   })
 
-  it('removes empty list item on Enter (exits list)', () => {
-    const context = createContext()
-    context.setPageText('home', '- \nplain')
-
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">- </div><div data-line="1">plain</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 2) // after "- "
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Enter' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).not.toBeFalsy()
-    const newRaw = context.getPageText('home')
-    const lines = newRaw.split('\n')
-    expect(lines[0]).toBe('')
-    expect(lines[1]).toBe('plain')
-
-    document.body.removeChild(editorDiv)
+  it('auto-continues a list item on Enter (splits at the caret)', () => {
+    expect(press('Enter', '- milk\nplain', 2)).toEqual({ text: '- \n- milk\nplain', caret: 9 })
   })
 
-  it('returns false for non-list-item line on Enter', () => {
-    const context = createContext()
-    context.setPageText('home', 'hello world')
+  it('removes an empty list item on Enter (exits the list)', () => {
+    expect(press('Enter', 'x\n- \nplain', 4)).toEqual({ text: 'x\n\nplain', caret: 2 })
+  })
 
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">hello world</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 0)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Enter' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).toBeFalsy()
-
-    document.body.removeChild(editorDiv)
+  it('Enter on a non-list line does not apply', () => {
+    expect(press('Enter', 'hello world', 0)).toBeNull()
   })
 
   it('Enter on an ordered item increments the marker for the new line', () => {
-    const context = createContext()
-    context.setPageText('home', '1. milk\nplain')
-
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">1. milk</div><div data-line="1">plain</div>'
-
-    // cursor after '1. mi'
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 5)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Enter' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).not.toBeFalsy()
-    const lines = context.getPageText('home').split('\n')
-    expect(lines[0]).toBe('1. mi')
-    expect(lines[1]).toBe('2. lk') // NEW line continues the sequence
-    expect(lines[2]).toBe('plain')
-
-    document.body.removeChild(editorDiv)
+    expect(press('Enter', '1. milk\nplain', 5)?.text).toBe('1. mi\n2. lk\nplain')
   })
 
   it('Enter at end of an alpha item starts the next letter', () => {
-    const context = createContext()
-    context.setPageText('home', 'b. item')
-
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true'
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">b. item</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 7) // end of line
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Enter' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).not.toBeFalsy()
-    const lines = context.getPageText('home').split('\n')
-    expect(lines[0]).toBe('b. item')
-    expect(lines[1]).toBe('c. ')
-
-    document.body.removeChild(editorDiv)
+    expect(press('Enter', 'b. item', 7)).toEqual({ text: 'b. item\nc. ', caret: 11 })
   })
 
   it('roman continuation: i. → ii.', () => {
-    const context = createContext()
-    context.setPageText('home', 'i. one')
-
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true'
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">i. one</div>'
-
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 6)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Enter' })
-    listItemPlugin.onKeydown!(event, context)
-
-    const lines = context.getPageText('home').split('\n')
-    expect(lines[1]).toBe('ii. ')
-
-    document.body.removeChild(editorDiv)
+    expect(press('Enter', 'i. one', 6)?.text).toBe('i. one\nii. ')
   })
 
   it('empty ordered item exits the list on Enter', () => {
-    const context = createContext()
-    context.setPageText('home', 'a. \nplain')
+    expect(press('Enter', 'a. \nplain', 3)?.text).toBe('\nplain')
+  })
 
-    const editorDiv = document.createElement('div')
-    editorDiv.contentEditable = 'true' // keydown preamble walks to this root
-    document.body.appendChild(editorDiv)
-    editorDiv.innerHTML = '<div data-line="0">a. </div><div data-line="1">plain</div>'
+  it('keeps indentation when continuing a nested item', () => {
+    expect(press('Enter', '  - a', 5)?.text).toBe('  - a\n  - ')
+  })
 
-    const textNode = editorDiv.querySelector('[data-line="0"]')!.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 3)
-    range.collapse(true)
-    const sel = window.getSelection()
-    sel!.removeAllRanges()
-    sel!.addRange(range)
-
-    const event = new KeyboardEvent('keydown', { key: 'Enter' })
-    const result = listItemPlugin.onKeydown!(event, context)
-
-    expect(result).not.toBeFalsy()
-    const lines = context.getPageText('home').split('\n')
-    expect(lines[0]).toBe('')
-    expect(lines[1]).toBe('plain')
-
-    document.body.removeChild(editorDiv)
+  it('does not apply inside a fenced code block', () => {
+    const text = '```\n- milk\n```'
+    for (const key of ['Enter', 'Tab', 'Shift-Tab']) expect(press(key, text, 6)).toBeNull()
   })
 })

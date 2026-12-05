@@ -304,6 +304,38 @@ export interface DecorateContext extends LinkContext {
   decorateInline(text: string, at: number): DecorationSpan[]
 }
 
+// ─── Pure key commands ─────────────────────────────────────────────────────────
+
+/** Selection as source offsets (CM6 semantics: anchor stays, head moves). */
+export interface TextSelection {
+  anchor: number
+  head: number
+}
+
+/** Replace `[from, to)` of the source with `insert`, then select `selection`. */
+export interface TextEdit {
+  from: number
+  to: number
+  insert: string
+  selection: TextSelection
+}
+
+/**
+ * A DOM- and CM6-free editing command over the page source. Returns null when
+ * it does not apply (the next binding / default handling runs).
+ */
+export type TextCommand = (
+  text: string,
+  sel: TextSelection,
+  ctx: { plugins: ContentPlugin[] },
+) => TextEdit | null
+
+/** A plugin key binding; `key` uses CM6 key names, e.g. 'Enter', 'Shift-Tab'. */
+export interface PluginKeyBinding {
+  key: string
+  run: TextCommand
+}
+
 /**
  * Context for rewriting link SOURCE when pages move (src/core/link-rewrite.ts).
  * The linking page itself may be moving, so its link base is given both
@@ -360,6 +392,8 @@ export interface ContentPlugin extends PluginLifecycle {
   decorate?(token: Token, context: DecorateContext): DecorationSpan[]
   onNavigate?(token: Token, context: EditorContext): boolean | void
   onUpdate?(): void
+  /** Optional: pure key commands (adapted by the editor surface). */
+  keymap?: PluginKeyBinding[]
   /**
    * Optional: intercept keyboard events before default handling.
    * Called for each content plugin (in registration order) on keydown.

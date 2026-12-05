@@ -4,7 +4,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest'
 import { createShortcutsHelpPlugin } from '../plugins/shortcuts-help'
-import { SHORTCUT_BINDINGS } from '../editor-keymap'
+import { SHORTCUT_BINDINGS } from '../shortcuts'
 import { createEditor } from '../editor'
 import { createMemoryPageStore } from '../memory-page-store'
 

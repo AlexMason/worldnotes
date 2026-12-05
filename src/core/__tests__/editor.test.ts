@@ -293,6 +293,32 @@ describe('Editor keyboard and paste handling', () => {
     editor.destroy()
   })
 
+  it('runs plugin keymaps: Enter continues a list, Tab moves between table cells', async () => {
+    const editor = await createEditor(container, { pageStore: createMockStorage() }).mount()
+    const editorDiv = container.querySelector('.wn-editor') as HTMLElement
+    const press = (line: number, key: string): void => {
+      const lineEl = editorDiv.querySelector(`[data-line="${line}"]`)!
+      const range = document.createRange()
+      range.selectNodeContents(lineEl)
+      range.collapse(false) // caret at the end of the line
+      window.getSelection()!.removeAllRanges()
+      window.getSelection()!.addRange(range)
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      editorDiv.dispatchEvent(e)
+      expect(e.defaultPrevented).toBe(true)
+    }
+
+    editor.setContent('- milk')
+    press(0, 'Enter')
+    expect(editor.getContent()).toBe('- milk\n- ')
+
+    editor.setContent('| a | b |\n| --- | --- |\n| c | d |')
+    press(2, 'Tab') // last cell: appends a row
+    expect(editor.getContent()).toBe('| a | b |\n| --- | --- |\n| c | d |\n|  |  |')
+
+    editor.destroy()
+  })
+
   it('handles paste event by inserting plain text', async () => {
     const mockStorage = createMockStorage()
     const editor = await createEditor(container, { pageStore: mockStorage }).mount()

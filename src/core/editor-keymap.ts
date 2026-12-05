@@ -32,30 +32,7 @@ import {
 import { toggleWrap, toggleList } from './editor-format'
 import { commitModelEdit, type ModelCommitDeps, type TextEdit } from './editor-commit'
 
-// ─── Binding table — the SINGLE source for keymap, help overlay, and docs ──
-
-export interface ShortcutBinding {
-  group: 'Lines' | 'Words' | 'Formatting' | 'Document'
-  keys: string
-  action: string
-}
-
-export const SHORTCUT_BINDINGS: ShortcutBinding[] = [
-  { group: 'Lines', keys: 'Alt+↑ / Alt+↓', action: 'Move selected line(s) up / down' },
-  { group: 'Lines', keys: 'Ctrl+Shift+D', action: 'Duplicate selected line(s)' },
-  { group: 'Lines', keys: 'Ctrl+Shift+K', action: 'Delete selected line(s)' },
-  { group: 'Words', keys: 'Ctrl+Backspace', action: 'Delete word to the left' },
-  { group: 'Words', keys: 'Ctrl+← / Ctrl+→', action: 'Jump by word (Alt+←/→ also works)' },
-  { group: 'Words', keys: 'Ctrl+Shift+← / →', action: 'Extend selection by word' },
-  { group: 'Formatting', keys: 'Ctrl+B', action: 'Bold selection (toggle)' },
-  { group: 'Formatting', keys: 'Ctrl+I', action: 'Italic selection (toggle)' },
-  { group: 'Formatting', keys: 'Ctrl+U', action: 'Underline selection (toggle)' },
-  { group: 'Formatting', keys: 'Ctrl+K', action: 'Link to a page or URL' },
-  { group: 'Document', keys: 'Ctrl+S', action: 'Save now' },
-  { group: 'Document', keys: 'Ctrl+Click', action: 'Open an external link in a new tab' },
-  { group: 'Document', keys: 'Ctrl+A', action: 'Select the whole page' },
-  { group: 'Document', keys: 'Ctrl+/', action: 'Show / hide this help' },
-]
+// The user-facing binding table lives in ./shortcuts (pure data).
 
 // ─── Keymap ─────────────────────────────────────────────────────────────────
 

@@ -3,13 +3,13 @@
 // Mounted into the (otherwise idle) wn-overlay slot. Self-contained: it
 // owns Ctrl+/ + Escape via a document-level capture listener so the toggle
 // works regardless of editor focus, and the keymap never binds those keys
-// (single owner — no double-toggle). The table renders from the keymap's
-// SHORTCUT_BINDINGS so overlay and bindings can never drift apart.
+// (single owner — no double-toggle). The table renders from
+// SHORTCUT_BINDINGS (src/core/shortcuts.ts), the one binding table.
 
 import type { UIPlugin } from '../types'
-import { SHORTCUT_BINDINGS } from '../editor-keymap'
+import { SHORTCUT_BINDINGS } from '../shortcuts'
 
-const GROUP_ORDER = ['Lines', 'Words', 'Formatting', 'Document'] as const
+const GROUP_ORDER = ['Lines', 'Words', 'Formatting', 'Tables', 'Document'] as const
 
 export function createShortcutsHelpPlugin(): UIPlugin {
   let panel: HTMLElement | null = null
