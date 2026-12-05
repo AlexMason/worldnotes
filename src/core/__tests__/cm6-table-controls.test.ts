@@ -7,7 +7,8 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { EditorState } from '@codemirror/state'
 import type { Extension } from '@codemirror/state'
 import { history, undo } from '@codemirror/commands'
-import { Decoration, EditorView } from '@codemirror/view'
+import { EditorView } from '@codemirror/view'
+import { livePreview } from '../cm6/live-preview'
 import { tableControls } from '../cm6/table-controls'
 import { defaultPlugins } from '../plugins/defaults'
 
@@ -119,23 +120,36 @@ describe('table controls visibility', () => {
     }
   })
 
-  it('puts column controls inside the header cell marks', () => {
-    // Stand-in for live preview's cell marks over " a " and " b ".
-    const cells = EditorView.decorations.of(
-      Decoration.set([
-        Decoration.mark({ class: 'wn-table-cell' }).range(1, 4),
-        Decoration.mark({ class: 'wn-table-cell' }).range(5, 8),
-      ]),
+  it('never splits a header cell: one column bar placed by the column widths', () => {
+    // Real live-preview cell marks; widths 60% / 20% / 20% (aaa, b, c). The
+    // caret enters the table after the first render, as a user's would.
+    mount('^intro\n| aaa | b | c |\n| --- | --- | --- |\n| x | y | z |', [
+      livePreview(defaultPlugins).extension,
+    ])
+    view!.dispatch({ selection: { anchor: view!.state.doc.toString().indexOf('x') } })
+    const header = lineEl(1)
+    expect(controls().length).toBeGreaterThan(0)
+    expect(header.querySelectorAll('.wn-table-cell')).toHaveLength(3)
+    expect(header.querySelectorAll('.wn-table-cell .wn-table-ctl')).toHaveLength(0)
+    const bars = header.querySelectorAll('.wn-table-colbar')
+    expect(bars).toHaveLength(1)
+    const left = (label: string): string => {
+      const b = button(label)
+      expect(b.parentElement).toBe(bars[0])
+      return b.style.left
+    }
+    expect(left('Insert column before column 1')).toBe('0%')
+    expect(left('Insert column after column 1')).toBe('60%')
+    expect(left('Insert column after column 2')).toBe('80%')
+    expect(left('Insert column after column 3')).toBe('100%')
+    expect(left('Delete column 1')).toBe('30%')
+
+    button('Insert column after column 2').click()
+    expect(docWithCaret()).toBe(
+      'intro\n| aaa | b |  | c |\n| --- | --- | --- | --- |\n| x | y | ^ | z |',
     )
-    mount(TABLE.replace('| d', '| d^'), [cells])
-    const cellOf = (label: string): Element | null => button(label).closest('.wn-table-cell')
-    const [first, second] = Array.from(lineEl(0).querySelectorAll('.wn-table-cell'))
-    expect(cellOf('Insert column before column 1')).toBe(first)
-    expect(cellOf('Insert column after column 1')).toBe(second)
-    const last = button('Insert column after column 2')
-    expect(last.closest('.wn-table-cell')).toBe(second)
-    expect(last.classList.contains('wn-table-ctl-end')).toBe(true)
-    expect(cellOf('Delete column 2')).toBe(second)
+    expect(lineEl(1).querySelectorAll('.wn-table-cell')).toHaveLength(4)
+    expect(lineEl(1).querySelectorAll('.wn-table-colbar .wn-table-ctl-col-add')).toHaveLength(5)
   })
 
   it('follows the caret between rows and columns', () => {

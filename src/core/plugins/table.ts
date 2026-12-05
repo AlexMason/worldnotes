@@ -26,6 +26,7 @@ import type {
   DecorationSpan,
   BlockDef,
   BlockHelpers,
+  BlockRegion,
 } from '../types'
 import { escapeHTML } from '../escape'
 import { nextCell, nextRowSameColumn, prevCell } from './table-ops'
@@ -148,6 +149,11 @@ export function splitRow(line: string): RowSplit {
     at += cell.length + 1
   }
   return { cells, offsets, lead, trail }
+}
+
+/** Editor column widths (`"<n>%"` per column) of a table block region. */
+export function tableWidths(region: BlockRegion): string[] {
+  return (region.state as TableState).widths
 }
 
 const tableDef: BlockDef = {

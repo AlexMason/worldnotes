@@ -10,7 +10,7 @@
 
 import type { TextCommand, TextEdit, TextSelection } from '../types'
 import { blockAtLine, lineAt, lineStarts, minimalChange } from '../text-edit'
-import { splitRow } from './table'
+import { splitRow, tableWidths } from './table'
 import type { RowSplit } from './table'
 
 type Ctx = Parameters<TextCommand>[2]
@@ -28,6 +28,8 @@ export interface Table {
   rows: RowSplit[]
   /** Header cell count. */
   columns: number
+  /** Editor column widths (`"<n>%"` per column), as the cells render them. */
+  widths: string[]
   /** Row (0 header, 1 separator) and column under the caret. */
   row: number
   col: number
@@ -77,7 +79,15 @@ export function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | nul
   const p = sel.head - starts[line]!
   let col = 0
   while (col < r.cells.length - 1 && p > r.offsets[col]! + r.cells[col]!.length) col++
-  return { from, to, rows, columns: rows[0]!.cells.length, row: line - region.startLine, col }
+  return {
+    from,
+    to,
+    rows,
+    columns: rows[0]!.cells.length,
+    widths: tableWidths(region),
+    row: line - region.startLine,
+    col,
+  }
 }
 
 /**

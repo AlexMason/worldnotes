@@ -1,8 +1,9 @@
 // ─── Table controls — +/− row/column buttons while the caret is in a table ──
 // A ViewPlugin (no StateField): while the main selection head sits in a table
 // region it emits zero-width button widgets — row "+" on every row boundary
-// (left gutter), column "+" on every column boundary (above the header), and
-// "−" for the caret's row and column. Clicks run the pure, indexed
+// and "−" for the caret's row (left gutter), plus ONE column bar at the
+// header line start holding column "+" on every column boundary and "−" for
+// the caret's column (above the header). Clicks run the pure, indexed
 // `table-ops` commands and apply their `TextEdit` as ONE transaction, so the
 // document stays the exact markdown source and undo sees one step.
 
@@ -40,6 +41,12 @@ interface Control {
   place: string
 }
 
+/** A column control and its position in the column bar (percent of the content box). */
+interface Placed {
+  control: Control
+  left: string
+}
+
 /** Run a control's op against the current state; a refused op does nothing. */
 function runControl(
   view: EditorView,
@@ -54,6 +61,31 @@ function runControl(
   view.focus()
 }
 
+const sameControl = (a: Control, b: Control): boolean =>
+  a.kind === b.kind &&
+  a.index === b.index &&
+  a.label === b.label &&
+  a.disabled === b.disabled &&
+  a.place === b.place
+
+function controlButton(view: EditorView, c: Control, plugins: ContentPlugin[]): HTMLElement {
+  const { kind, index, label, disabled, place } = c
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = `wn-table-ctl wn-table-ctl-${kind}${place ? ' ' + place : ''}`
+  button.textContent = kind.endsWith('add') ? '+' : '−'
+  button.setAttribute('aria-label', label)
+  // aria-disabled (not `disabled`): a disabled button swallows mousedown,
+  // so focus would leave the editor.
+  if (disabled) button.setAttribute('aria-disabled', 'true')
+  button.addEventListener('mousedown', (e) => e.preventDefault())
+  button.addEventListener('click', (e) => {
+    e.preventDefault()
+    if (!disabled) runControl(view, kind, index, plugins)
+  })
+  return button
+}
+
 class ControlWidget extends WidgetType {
   constructor(
     readonly control: Control,
@@ -63,37 +95,51 @@ class ControlWidget extends WidgetType {
   }
 
   eq(other: ControlWidget): boolean {
-    const a = this.control
-    const b = other.control
+    return this.plugins === other.plugins && sameControl(this.control, other.control)
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    return controlButton(view, this.control, this.plugins)
+  }
+
+  /** The editor ignores every event inside the button; the button handles them. */
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+/** The header's column controls, absolutely placed over its content box. */
+class ColumnBarWidget extends WidgetType {
+  constructor(
+    readonly items: Placed[],
+    readonly plugins: ContentPlugin[],
+  ) {
+    super()
+  }
+
+  eq(other: ColumnBarWidget): boolean {
     return (
-      a.kind === b.kind &&
-      a.index === b.index &&
-      a.label === b.label &&
-      a.disabled === b.disabled &&
-      a.place === b.place &&
-      this.plugins === other.plugins
+      this.plugins === other.plugins &&
+      this.items.length === other.items.length &&
+      this.items.every(
+        (it, i) =>
+          it.left === other.items[i]!.left && sameControl(it.control, other.items[i]!.control),
+      )
     )
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const { kind, index, label, disabled, place } = this.control
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = `wn-table-ctl wn-table-ctl-${kind}${place ? ' ' + place : ''}`
-    button.textContent = kind.endsWith('add') ? '+' : '−'
-    button.setAttribute('aria-label', label)
-    // aria-disabled (not `disabled`): a disabled button swallows mousedown,
-    // so focus would leave the editor.
-    if (disabled) button.setAttribute('aria-disabled', 'true')
-    button.addEventListener('mousedown', (e) => e.preventDefault())
-    button.addEventListener('click', (e) => {
-      e.preventDefault()
-      if (!disabled) runControl(view, kind, index, this.plugins)
-    })
-    return button
+    const bar = document.createElement('span')
+    bar.className = 'wn-table-colbar'
+    for (const { control, left } of this.items) {
+      const button = controlButton(view, control, this.plugins)
+      button.style.left = left
+      bar.append(button)
+    }
+    return bar
   }
 
-  /** The editor ignores every event inside the button; the button handles them. */
+  /** The editor ignores every event inside the bar; its buttons handle them. */
   ignoreEvent(): boolean {
     return true
   }
@@ -152,44 +198,45 @@ function rowControls(
 }
 
 /**
- * Column "+" on every column boundary and "−" for the caret's column, on
- * the header line starting at `headerFrom`. They live strictly INSIDE a
- * header cell (a widget at a mark's edge renders outside it), so CSS can
- * position them against the cell box.
+ * Column "+" on every column boundary and "−" for the caret's column, as ONE
+ * zero-width bar at the header line start (`headerFrom`). A widget inside a
+ * cell mark would split the cell's element in two (doubled boxes and
+ * widths), so the bar sits before every cell and CSS places each button at
+ * the boundary the cells' percentage widths give, over the content box.
  */
 function columnControls(
   t: Table,
   headerFrom: number,
   refused: Refused,
   plugins: ContentPlugin[],
-): Range<Decoration>[] {
-  const { cells, offsets } = t.rows[0]!
-  const inside = (c: number): number | null =>
-    c < cells.length && cells[c]!.length >= 2 ? headerFrom + offsets[c]! + 1 : null
-  const out: Range<Decoration>[] = []
-  for (let k = 0; k <= cells.length; k++) {
-    const own = inside(k)
-    const prev = k > 0 ? inside(k - 1) : null
-    const edge = k < cells.length ? offsets[k]! : offsets[k - 1]! + cells[k - 1]!.length
-    const control: Control = {
+): Range<Decoration> {
+  const edges = [0]
+  for (const w of t.widths) edges.push(edges[edges.length - 1]! + parseFloat(w))
+  const percent = (n: number): string => `${Number(n.toFixed(2))}%`
+  const items: Placed[] = edges.map((edge, k) => ({
+    control: {
       kind: 'col-add',
       index: k,
       label: k === 0 ? 'Insert column before column 1' : `Insert column after column ${k}`,
       disabled: false,
-      place: own === null && prev !== null ? 'wn-table-ctl-end' : '',
-    }
-    out.push(widget(control, plugins, own ?? prev ?? headerFrom + edge, 1))
-  }
-  const col = Math.min(t.col, cells.length - 1)
-  const del: Control = {
-    kind: 'col-del',
-    index: col,
-    label: `Delete column ${col + 1}`,
-    disabled: refused('col-del', col),
-    place: '',
-  }
-  out.push(widget(del, plugins, inside(col) ?? headerFrom + offsets[col]!, 2))
-  return out
+      place: '',
+    },
+    left: percent(edge),
+  }))
+  const col = Math.min(t.col, t.columns - 1)
+  items.push({
+    control: {
+      kind: 'col-del',
+      index: col,
+      label: `Delete column ${col + 1}`,
+      disabled: refused('col-del', col),
+      place: '',
+    },
+    left: percent((edges[col]! + edges[col + 1]!) / 2),
+  })
+  return Decoration.widget({ widget: new ColumnBarWidget(items, plugins), side: -3 }).range(
+    headerFrom,
+  )
 }
 
 interface Built {
@@ -220,7 +267,7 @@ function build(view: EditorView, plugins: ContentPlugin[], prevKey: string): Bui
   const ranges = [
     ...lineFrom.map((from) => hasControlsLine.range(from)),
     ...rowControls(t, lineFrom, refused, plugins),
-    ...columnControls(t, lineFrom[0]!, refused, plugins),
+    columnControls(t, lineFrom[0]!, refused, plugins),
   ]
   return { deco: Decoration.set(ranges, true), key }
 }
@@ -247,14 +294,16 @@ export function tableControls(plugins: ContentPlugin[]): Extension {
 /**
  * Layout for the controls. Table lines keep a permanent left gutter (no
  * shift when controls appear); the first table line keeps room above for
- * the column controls. Lines carrying controls (and their cells) become the
- * positioning context.
+ * the column controls. Lines carrying controls become the positioning
+ * context; the header's column bar spans its content box (after the
+ * gutter), and each column button's inline `left` is a boundary in percent
+ * of that box — the same percentages the cells' widths use.
  */
 export const TABLE_CONTROLS_CSS = `
 .cm-content .cm-line.wn-table { padding-left: var(--wn-table-gutter, 2.75rem); }
 .cm-content .cm-line.wn-table.wn-region-first { margin-top: var(--wn-table-controls-space, 1.5rem); }
 .cm-line.wn-table-has-controls { position: relative; }
-.cm-line.wn-table-has-controls .wn-table-cell { position: relative; }
+.wn-table-colbar { position: absolute; top: 0; left: var(--wn-table-gutter, 2.75rem); right: 0; height: 0; }
 .wn-table-ctl {
   position: absolute;
   z-index: 2;
@@ -282,9 +331,7 @@ export const TABLE_CONTROLS_CSS = `
 .wn-table-ctl-row-add { left: .25rem; top: 0; transform: translateY(-50%); }
 .wn-table-ctl-row-add.wn-table-ctl-after { top: auto; bottom: 0; transform: translateY(50%); }
 .wn-table-ctl-row-del { left: 1.5rem; top: 50%; transform: translateY(-50%); }
-.wn-table-ctl-col-add { left: 0; bottom: 100%; transform: translate(-50%, -.25rem); }
-.wn-table-ctl-col-add.wn-table-ctl-end { left: 100%; }
-.wn-table-ctl-col-del { left: 50%; bottom: 100%; transform: translate(-50%, -.25rem); }
+.wn-table-ctl-col-add, .wn-table-ctl-col-del { bottom: 0; transform: translate(-50%, -.25rem); }
 @media (pointer: coarse) {
   .wn-table-ctl::after {
     content: '';
