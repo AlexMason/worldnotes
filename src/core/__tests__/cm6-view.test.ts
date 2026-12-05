@@ -314,6 +314,19 @@ describe('link clicks', () => {
     click(link, { ctrlKey: true })
     expect(open).toHaveBeenCalledExactlyOnceWith('https://x.test/', '_blank', 'noopener,noreferrer')
   })
+
+  it('ignores non-primary buttons, even with Mod', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const onOpenPage = vi.fn()
+    mount('[x](https://x.test/) [[Some Page]]\nother', { onOpenPage })
+    caret(40) // link line collapsed: a primary click on the wiki link would navigate
+    const ext = click(host!.querySelector('[data-href]')!, { ctrlKey: true, button: 2 })
+    const wiki = click(host!.querySelector('.wn-wiki-link')!, { ctrlKey: true, button: 2 })
+    click(host!.querySelector('.wn-wiki-link')!, { button: 1 })
+    expect(open).not.toHaveBeenCalled()
+    expect(onOpenPage).not.toHaveBeenCalled()
+    expect(ext.defaultPrevented || wiki.defaultPrevented).toBe(false)
+  })
 })
 
 describe('paste and drop', () => {

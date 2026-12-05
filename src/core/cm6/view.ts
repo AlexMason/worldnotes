@@ -59,12 +59,13 @@ export interface EditorExtensions {
 
 export const DEFAULT_PLACEHOLDER = 'Start writing… use [[page name]] to link deeper'
 
-/** Link clicks: navigate on collapsed lines or with Mod; external only with Mod. */
+/** Link clicks (primary button only): navigate on collapsed lines or with
+ *  Mod; external only with Mod. */
 function linkClicks(preview: LivePreview, callbacks: EditorCallbacks): Extension {
   return EditorView.domEventHandlers({
     mousedown(event, view) {
       const el = (event.target as Element | null)?.closest<HTMLElement>('[data-page], [data-href]')
-      if (!el) return false
+      if (!el || event.button !== 0) return false
       const modified = event.ctrlKey || event.metaKey
       const page = el.dataset.page
       if (page !== undefined) {
