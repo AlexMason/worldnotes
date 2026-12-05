@@ -6,11 +6,10 @@
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { Decoration, EditorView } from '@codemirror/view'
-import type { Extension } from '@codemirror/state'
 import { undo } from '@codemirror/commands'
 import { defaultPlugins } from '../plugins/defaults'
 import { createEditorExtensions, createPageState, refreshLinks } from '../cm6/view'
-import type { EditorCallbacks, EditorExtensions } from '../cm6/view'
+import type { EditorCallbacks, EditorExtensionOptions, EditorExtensions } from '../cm6/view'
 import { createPageSessions } from '../cm6/page-sessions'
 import { CM6_CSS } from '../cm6/theme'
 
@@ -20,11 +19,11 @@ let host: HTMLElement | null = null
 function mount(
   doc: string,
   callbacks: EditorCallbacks = {},
-  extra: Extension[] = [],
+  opts: Pick<EditorExtensionOptions, 'extra' | 'fetchOriginals'> = {},
 ): { view: EditorView; ext: EditorExtensions } {
   host = document.createElement('div')
   document.body.appendChild(host)
-  const ext = createEditorExtensions({ plugins: defaultPlugins, callbacks, extra })
+  const ext = createEditorExtensions({ plugins: defaultPlugins, callbacks, ...opts })
   view = new EditorView({ parent: host, state: createPageState(doc, ext) })
   return { view, ext }
 }
@@ -337,7 +336,13 @@ describe('link clicks', () => {
       class: 'evil',
       attributes: { 'data-href': 'javascript:alert(1)' },
     })
-    mount('click me\nother', {}, [EditorView.decorations.of(Decoration.set([evil.range(0, 5)]))])
+    mount(
+      'click me\nother',
+      {},
+      {
+        extra: [EditorView.decorations.of(Decoration.set([evil.range(0, 5)]))],
+      },
+    )
     click(host!.querySelector('.evil')!, { ctrlKey: true })
     expect(open).not.toHaveBeenCalled()
   })
@@ -368,6 +373,19 @@ describe('paste and drop', () => {
     )
     expect(ev.defaultPrevented).toBe(true)
     expect(text()).toBe('https://a.test/\nhttps://b.test/')
+  })
+
+  it('an html-only GIF clipboard is an image paste only when originals can be fetched', () => {
+    const html = { 'text/html': '<img src="https://media.giphy.com/media/abc/giphy.gif">' }
+    const onPasteImages = vi.fn()
+    mount('ab', { onPasteImages })
+    fire('paste', 'clipboardData', clipboard(html))
+    expect(onPasteImages).not.toHaveBeenCalled()
+    view!.destroy()
+    host!.remove()
+    mount('ab', { onPasteImages }, { fetchOriginals: true })
+    fire('paste', 'clipboardData', clipboard(html))
+    expect(onPasteImages).toHaveBeenCalledOnce()
   })
 
   it('image paste goes to onPasteImages at the caret', () => {

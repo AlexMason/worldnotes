@@ -47,6 +47,9 @@ export interface EditorExtensionOptions {
   /** Undo depth (CM6 `history({ minDepth })`). */
   historyDepth?: number
   placeholder?: string
+  /** The host can fetch a GIF original behind a clipboard still, so a paste
+   *  carrying only its URL is an image paste (else it stays a text paste). */
+  fetchOriginals?: boolean
   /** Further extensions (e.g. table controls), after live preview. */
   extra?: Extension[]
 }
@@ -91,12 +94,12 @@ function linkClicks(preview: LivePreview, callbacks: EditorCallbacks): Extension
  *  File drops never reach CM6 (it would insert the files' raw bytes): images
  *  go to the host, other files are only counted, and without a host handler
  *  the drop is refused. */
-function pasteAndDrop(callbacks: EditorCallbacks): Extension {
+function pasteAndDrop(callbacks: EditorCallbacks, fetchOriginals: boolean): Extension {
   return EditorView.domEventHandlers({
     paste(event, view) {
       const data = event.clipboardData
       if (callbacks.onPasteImages) {
-        const images = clipboardImages(data, true)
+        const images = clipboardImages(data, fetchOriginals)
         if (images.length > 0) {
           event.preventDefault()
           callbacks.onPasteImages(images, view.state.selection.main.head)
@@ -173,7 +176,7 @@ export function createEditorExtensions(opts: EditorExtensionOptions): EditorExte
     tableControls(plugins),
     opts.extra ?? [],
     linkClicks(preview, callbacks),
-    pasteAndDrop(callbacks),
+    pasteAndDrop(callbacks, opts.fetchOriginals ?? false),
     EditorView.contentAttributes.of({
       class: 'wn-editor',
       'aria-label': 'Page editor',

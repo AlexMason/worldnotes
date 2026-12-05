@@ -205,6 +205,7 @@ async function mountEditor(
     plugins: contentPlugins,
     callbacks: { linkContext },
     historyDepth: options.historyDepth,
+    fetchOriginals: !!options.imageFetcher,
   })
   const blocksOf = (s: EditorState): BlockRegion[] =>
     decorateDocument(s.doc.toString(), contentPlugins, linkContext()).blocks
