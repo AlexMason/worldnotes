@@ -10,6 +10,7 @@
 // ─── Default styles ───────────────────────────────────────────────────────────
 
 import { EDITOR_TOKENS_CSS, EDITOR_CONTENT_CSS, SITE_BANDS_CSS } from './styles'
+import { CM6_CSS } from './cm6/theme'
 
 // Editor chrome: root layout, header, toolbar, panels, breadcrumbs, editor
 // column, overlay, toasts, keyframes, mobile rules. Reader pages must NOT
@@ -530,7 +531,10 @@ function el(tag: string, cls: string): HTMLElement {
  *   cascade at equal specificity while the defaults stay intact. `''` removes
  *   a previously injected theme; `undefined` leaves the current one alone.
  */
-const DEFAULT_CSS = EDITOR_TOKENS_CSS + EDITOR_CHROME_CSS + EDITOR_CONTENT_CSS + SITE_BANDS_CSS
+// CM6 layout joins the base sheet so the admin theme sheet (inserted after it)
+// always wins the cascade.
+const DEFAULT_CSS =
+  EDITOR_TOKENS_CSS + EDITOR_CHROME_CSS + EDITOR_CONTENT_CSS + SITE_BANDS_CSS + CM6_CSS
 
 function injectStyles(theme?: string, themeAppend?: string): void {
   const STYLE_ID = 'worldnotes-styles'

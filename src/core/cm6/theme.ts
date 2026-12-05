@@ -1,11 +1,10 @@
-// ─── CM6 theme — overrides on top of the shared reader/editor CSS ────────────
-// SPIKE (GH-4 / issue #5). The live-preview layer deliberately emits the SAME
-// class vocabulary as the reader (`wn-h1`, `wn-bold`, `wn-wiki-link`, …), so
-// EDITOR_TOKENS_CSS + EDITOR_CONTENT_CSS style it unchanged. What does NOT
-// carry over is every rule that assumes the old tree SHAPE — a wrapper element
-// per block region, flex table rows, line-level `display:flex` list items —
-// because a CM6 document is a flat list of `.cm-line` siblings. Those are the
-// overrides below; each one is a known-issues entry (findings doc §Theming).
+// ─── CM6 theme — layout CSS for the CodeMirror surface ───────────────────────
+// The live-preview layer emits the SAME class vocabulary as the reader
+// (`wn-h1`, `wn-bold`, `wn-wiki-link`, …), so EDITOR_TOKENS_CSS +
+// EDITOR_CONTENT_CSS style it unchanged. These rules cover what a flat list of
+// `.cm-line` siblings needs instead of the old per-region wrapper elements.
+// Joined into the base sheet by `injectStyles` (the admin theme sheet stays
+// last) and specific enough to beat CM6's base theme without important-flags.
 
 export const CM6_CSS = `
 /* Layout (column width, padding, scroll) comes from the shared .wn-editor-wrap / .wn-editor-col chrome. */
@@ -16,7 +15,10 @@ export const CM6_CSS = `
 .wn-cm-host .cm-content { padding: 0; caret-color: var(--wn-caret-color, #1a5fb4); }
 .wn-cm-host .cm-line { padding: 0; }
 .wn-cm-host .cm-cursor { border-left-color: var(--wn-caret-color, #1a5fb4); }
-.wn-cm-host .cm-selectionBackground { background: color-mix(in srgb, var(--wn-color-accent, #1a5fb4) 22%, transparent) !important; }
+.wn-cm-host .cm-editor .cm-selectionLayer .cm-selectionBackground,
+.wn-cm-host .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: color-mix(in srgb, var(--wn-color-accent, #1a5fb4) 22%, transparent); }
+/* The placeholder sits inline in the first line, not over the shell. */
+.wn-cm-host .cm-placeholder .wn-placeholder { position: static; }
 
 /* Region wrappers are per-line here: first/last classes rebuild the box. */
 .wn-cm-host .cm-line.wn-code-block { margin: 0; padding: 0 .9em; border-radius: 0; }

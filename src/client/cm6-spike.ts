@@ -5,9 +5,9 @@
 // swapped for a CodeMirror 6 EditorView driven by the existing grammar. Only
 // the surface differs; shared pieces are imported, not copied.
 
-import { createCm6Editor } from '../core/cm6/editor'
-import type { Cm6Editor } from '../core/cm6/editor'
-import { CM6_CSS } from '../core/cm6/theme'
+import { EditorView } from '@codemirror/view'
+import { createEditorExtensions, createPageState } from '../core/cm6/view'
+import { createPageSessions } from '../core/cm6/page-sessions'
 import { renderBreadcrumb } from '../core/breadcrumb'
 import { createEditorDOM, insertSiteBands } from '../core/editor-dom'
 import { createEditorState } from '../core/editor-state'
@@ -32,30 +32,42 @@ export function mountCm6Spike(
   container: HTMLElement,
   cfg: EditorShellConfig,
   embed: Cm6SpikePage | null,
-): Cm6Editor {
+): EditorView {
   const seeded = embed !== null && embed.exists && embed.version !== null
   const state = createEditorState({ initialPage: cfg.slug, homeSlug: cfg.homeSlug })
   const dom = createEditorDOM(container, undefined, cfg.themeCss || undefined)
   const notifications = createNotificationSystem(dom.container)
 
-  const style = document.createElement('style')
-  style.textContent = CM6_CSS
-  document.head.appendChild(style)
-
   // The CM6 view replaces the contenteditable surface inside the shared column.
   const host = document.createElement('div')
   host.className = 'wn-cm-host'
   dom.editorDiv.replaceWith(host)
+  // CM6 shows its own `.wn-placeholder` inside the empty document.
+  dom.placeholder.remove()
 
   let currentSlug = cfg.slug
-  let editor: Cm6Editor | null = null
+  const extensions = createEditorExtensions({
+    plugins: defaultPlugins,
+    callbacks: {
+      linkContext: () => ({ linkBase: wikiLinkBase(currentSlug, cfg.homeSlug) }),
+    },
+  })
+  const sessions = createPageSessions((doc) => createPageState(doc, extensions))
+  const view = new EditorView({
+    parent: host,
+    state: sessions.fresh(
+      cfg.slug,
+      embed ? (seeded ? (embed.content ?? '') : seedContentFor(cfg.slug, cfg.homeSlug)) : '',
+    ),
+  })
+  const getText = (): string => view.state.doc.toString()
 
   const store = createApiPageStore(
     createStoreEvents(() => notifications, {
       onSaved: (page) => {
         document.title = composeDocTitle(slugDisplayName(page), cfg.siteName)
       },
-      loadServerContent: (content) => editor?.setText(content),
+      loadServerContent: (content) => view.setState(sessions.fresh(currentSlug, content)),
     }),
     // Seed the store version from the SSR embed so the first autosave sends
     // the correct If-Match.
@@ -79,10 +91,10 @@ export function mountCm6Spike(
   const flush = async (): Promise<void> => {
     clearTimeout(timer)
     timer = undefined
-    if (!editor || !dirty) return
+    if (!dirty) return
     dirty = false
     try {
-      await store.save(currentSlug, editor.getText())
+      await store.save(currentSlug, getText())
     } catch (err) {
       dirty = true
       console.error('worldnotes: save failed', err)
@@ -96,7 +108,6 @@ export function mountCm6Spike(
   }
   const schedule = (): void => {
     dirty = true
-    dom.placeholder.style.display = editor && editor.getText().length ? 'none' : 'block'
     clearTimeout(timer)
     timer = setTimeout(() => void flush(), cfg.autosaveMs)
   }
@@ -120,8 +131,9 @@ export function mountCm6Spike(
       window.history.pushState(null, '', `${pageUrlPath(slug)}${window.location.search}`)
     }
     document.title = composeDocTitle(slugDisplayName(slug), cfg.siteName)
-    editor?.setText(text)
-    dom.placeholder.style.display = text.length ? 'none' : 'block'
+    // Loaded from the store: a fresh state (empty history), so Ctrl+Z can
+    // never splice another page into this one.
+    view.setState(sessions.fresh(slug, text))
     paintBreadcrumb()
     // A navigation happened — do not leave an open menu hovering over the new
     // page on mobile.
@@ -149,15 +161,11 @@ export function mountCm6Spike(
   }
   const navigateSafe = (target: string): void => void navigate(target).catch(reportLoadFailure)
 
-  editor = createCm6Editor(host, {
-    doc: embed ? (seeded ? (embed.content ?? '') : seedContentFor(cfg.slug, cfg.homeSlug)) : '',
-    plugins: defaultPlugins,
-    onChange: schedule,
+  Object.assign(extensions.callbacks, {
+    onDocChange: schedule,
     onNavigate: navigateSafe,
     onSave: () => void flush(),
-    linkContext: () => ({ linkBase: wikiLinkBase(currentSlug, cfg.homeSlug) }),
   })
-  dom.placeholder.style.display = editor.getText().length ? 'none' : 'block'
 
   // No SSR embed (older server / parse failure): fall back to fetching.
   if (!embed) void show(cfg.slug).catch(reportLoadFailure)
@@ -172,5 +180,5 @@ export function mountCm6Spike(
     navigateSafe,
   )
 
-  return editor
+  return view
 }

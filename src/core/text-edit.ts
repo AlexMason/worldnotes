@@ -54,13 +54,22 @@ export function lineAt(starts: number[], pos: number): number {
   return lo
 }
 
-/** The block region (fence, table …) covering source line `line`, if any. */
+let lastBlocks: { text: string; plugins: ContentPlugin[]; blocks: BlockRegion[] } | null = null
+
+/**
+ * The block region (fence, table …) covering source line `line`, if any.
+ * The block pass is memoised on the last (text, plugins) pair so key
+ * commands falling through several plugins parse the document once.
+ */
 export function blockAtLine(
   text: string,
   line: number,
   plugins: ContentPlugin[],
 ): BlockRegion | null {
-  for (const b of buildDocument(text, plugins).blocks) {
+  if (lastBlocks?.text !== text || lastBlocks.plugins !== plugins) {
+    lastBlocks = { text, plugins, blocks: buildDocument(text, plugins).blocks }
+  }
+  for (const b of lastBlocks.blocks) {
     if (line >= b.startLine && line <= b.endLine) return b
   }
   return null

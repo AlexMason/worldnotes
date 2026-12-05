@@ -6,7 +6,7 @@
 
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { mountCm6Spike } from '../cm6-spike'
-import type { Cm6Editor } from '../../core/cm6/editor'
+import type { EditorView } from '@codemirror/view'
 import type { EditorShellConfig } from '../../shared/dto'
 
 const CFG: EditorShellConfig = {
@@ -28,7 +28,7 @@ const CFG: EditorShellConfig = {
 }
 
 let pages: Record<string, { content: string; version: number }>
-let editor: Cm6Editor | null = null
+let editor: EditorView | null = null
 let container: HTMLElement
 let puts: { url: string; body: string; ifMatch: string | null }[]
 
@@ -72,7 +72,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(): Cm6Editor {
+function mount(): EditorView {
   window.history.replaceState(null, '', '/home?cm6=1')
   editor = mountCm6Spike(container, CFG, { slug: 'home', ...pages.home!, exists: true })
   return editor
@@ -105,7 +105,7 @@ describe('cm6 surface chrome', () => {
     const e = mount()
     navLink('About').click()
     // "about" does not exist → opens as a seeded new page, like production
-    await vi.waitFor(() => expect(e.getText()).toBe('# About\n\n'))
+    await vi.waitFor(() => expect(e.state.doc.toString()).toBe('# About\n\n'))
     expect(crumbs()).toEqual(['WN', 'About'])
     expect(window.location.pathname + window.location.search).toBe('/about?cm6=1')
   })
@@ -118,17 +118,17 @@ describe('cm6 surface chrome', () => {
       .dispatchEvent(
         new MouseEvent('mousedown', { bubbles: true, cancelable: true, ctrlKey: true }),
       )
-    await vi.waitFor(() => expect(e.getText()).toBe(pages['some-page']!.content))
+    await vi.waitFor(() => expect(e.state.doc.toString()).toBe(pages['some-page']!.content))
     expect(crumbs()).toEqual(['WN', 'Some Page'])
     ;(container.querySelectorAll('.wn-breadcrumb .wn-crumb')[0] as HTMLElement).click()
-    await vi.waitFor(() => expect(e.getText()).toBe('welcome [[Some Page]]'))
+    await vi.waitFor(() => expect(e.state.doc.toString()).toBe('welcome [[Some Page]]'))
     expect(crumbs()).toEqual(['WN'])
     expect(window.location.pathname).toBe('/home')
   })
 
   it('flushes pending edits (with If-Match) before navigating away', async () => {
     const e = mount()
-    e.view.dispatch({ changes: { from: 0, insert: 'X' }, userEvent: 'input' })
+    e.dispatch({ changes: { from: 0, insert: 'X' }, userEvent: 'input' })
     navLink('About').click()
     await vi.waitFor(() => expect(crumbs()).toEqual(['WN', 'About']))
     expect(puts).toHaveLength(1)
@@ -144,7 +144,7 @@ describe('cm6 surface chrome', () => {
         'is not a valid page address',
       ),
     )
-    expect(e.getText()).toBe('welcome [[Some Page]]')
+    expect(e.state.doc.toString()).toBe('welcome [[Some Page]]')
     expect(crumbs()).toEqual(['WN'])
   })
 })

@@ -6,12 +6,20 @@
 // does not touch. Block-expand: every line of a fence/table expands when the
 // caret is on any of them.
 
-import { Decoration, ViewPlugin, WidgetType } from '@codemirror/view'
+import { Decoration, ViewPlugin } from '@codemirror/view'
 import type { DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
+import { StateEffect } from '@codemirror/state'
 import type { EditorState, Extension, Range } from '@codemirror/state'
-import type { BlockRegion, ContentPlugin, LinkContext, WidgetSpec } from '../types'
+import type { BlockRegion, ContentPlugin, LinkContext } from '../types'
 import { decorateDocument } from '../decorate'
 import type { PlacedSpan } from '../decorate'
+import { widgetFor } from './widgets'
+
+/**
+ * Rebuild decorations without a document or selection change — dispatched
+ * when link state read through `links()` changed (e.g. page existence).
+ */
+export const refreshDecorations = StateEffect.define<null>()
 
 /** Source line indices (0-based) the selection touches, block-expanded. */
 export function activeLineSet(state: EditorState, blocks: BlockRegion[]): Set<number> {
@@ -29,73 +37,6 @@ export function activeLineSet(state: EditorState, blocks: BlockRegion[]): Set<nu
     }
   }
   return active
-}
-
-class TextWidget extends WidgetType {
-  constructor(
-    readonly text: string,
-    readonly cls: string,
-  ) {
-    super()
-  }
-  eq(other: TextWidget): boolean {
-    return other.text === this.text && other.cls === this.cls
-  }
-  toDOM(): HTMLElement {
-    const el = document.createElement('span')
-    el.className = this.cls
-    el.setAttribute('aria-hidden', 'true')
-    el.textContent = this.text
-    return el
-  }
-}
-
-class ImageWidget extends WidgetType {
-  constructor(
-    readonly src: string,
-    readonly alt: string,
-  ) {
-    super()
-  }
-  eq(other: ImageWidget): boolean {
-    return other.src === this.src && other.alt === this.alt
-  }
-  toDOM(): HTMLElement {
-    const img = document.createElement('img')
-    img.className = 'wn-image-img'
-    img.setAttribute('src', this.src)
-    img.setAttribute('alt', this.alt)
-    img.setAttribute('loading', 'lazy')
-    img.setAttribute('referrerpolicy', 'no-referrer')
-    return img
-  }
-}
-
-/** Same-width stand-in for a zero-length table cell (keeps columns aligned). */
-class CellSpacerWidget extends WidgetType {
-  constructor(readonly width: string) {
-    super()
-  }
-  eq(other: CellSpacerWidget): boolean {
-    return other.width === this.width
-  }
-  toDOM(): HTMLElement {
-    const el = document.createElement('span')
-    el.className = 'wn-table-cell wn-table-cell-empty'
-    if (this.width) el.style.width = this.width
-    return el
-  }
-}
-
-function widgetFor(spec: WidgetSpec): WidgetType {
-  switch (spec.type) {
-    case 'text':
-      return new TextWidget(spec.text, spec.cls)
-    case 'image':
-      return new ImageWidget(spec.src, spec.alt)
-    case 'cell-spacer':
-      return new CellSpacerWidget(spec.width)
-  }
 }
 
 const hideDeco = Decoration.replace({})
@@ -168,7 +109,7 @@ export interface LivePreview {
 }
 
 /**
- * The live-preview extension. Rebuilds on doc/selection change; the walker
+ * The live-preview extension. Rebuilds on doc/selection change and on `refreshDecorations`; the walker
  * memoises per document string, so selection-only updates skip the grammar
  * pass. `links` is read at every rebuild (page-relative wiki links follow
  * the current page; existence answers feed the missing-link class).
@@ -187,7 +128,11 @@ export function livePreview(
         this.active = built.active
       }
       update(u: ViewUpdate): void {
-        if (u.docChanged || u.selectionSet) {
+        if (
+          u.docChanged ||
+          u.selectionSet ||
+          u.transactions.some((tr) => tr.effects.some((e) => e.is(refreshDecorations)))
+        ) {
           const built = buildDecorations(u.state, plugins, links())
           this.decorations = built.decorations
           this.active = built.active

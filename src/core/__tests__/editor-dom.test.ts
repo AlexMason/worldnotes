@@ -299,6 +299,12 @@ describe('createEditorDOM themeAppend option', () => {
     expect(getInjectedStyle()?.nextElementSibling).toBe(themeEl())
   })
 
+  it('carries the CM6 layout in the base sheet, so the theme sheet comes after it', () => {
+    createEditorDOM(container, undefined, 'a{}')
+    expect(getStyleText()).toContain('.wn-cm-host .cm-line')
+    expect(getInjectedStyle()?.nextElementSibling).toBe(themeEl())
+  })
+
   it('stays directly after the base sheet even when other head nodes follow it', () => {
     createEditorDOM(container)
     document.head.appendChild(document.createElement('style'))
