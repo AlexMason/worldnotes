@@ -18,6 +18,7 @@ import { baseKeymap, pluginKeyBindings, worldnotesKeymap } from './commands'
 import type { BlocksOf } from './commands'
 import { livePreview, refreshDecorations } from './live-preview'
 import type { LivePreview } from './live-preview'
+import { tableControls } from './table-controls'
 
 /** Host hooks; reassign fields at any time (read on every event). */
 export interface EditorCallbacks {
@@ -159,6 +160,7 @@ export function createEditorExtensions(opts: EditorExtensionOptions): EditorExte
       return el
     }),
     preview.extension,
+    tableControls(plugins),
     opts.extra ?? [],
     linkClicks(preview, callbacks),
     pasteAndDrop(callbacks),

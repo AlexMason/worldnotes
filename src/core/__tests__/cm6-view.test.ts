@@ -101,6 +101,10 @@ describe('live preview', () => {
     expect(lines()[1]!.classList.contains('wn-table-sep-collapsed')).toBe(true)
     expect(lines()[2]!.querySelector('.wn-table-cell-empty')).not.toBeNull()
     caret(2)
+    // Source text only: the table +/− controls are widgets with their own text.
+    const row = lines()[0]!.cloneNode(true) as HTMLElement
+    row.querySelectorAll('.wn-table-ctl').forEach((b) => b.remove())
+    expect(row.textContent).toBe('| aaa | b |')
   })
 
   it('refreshLinks re-reads link state (missing-link class) without a doc change', () => {

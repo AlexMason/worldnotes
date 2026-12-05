@@ -11,6 +11,7 @@
 
 import { EDITOR_TOKENS_CSS, EDITOR_CONTENT_CSS, SITE_BANDS_CSS } from './styles'
 import { CM6_CSS } from './cm6/theme'
+import { TABLE_CONTROLS_CSS } from './cm6/table-controls'
 
 // Editor chrome: root layout, header, toolbar, panels, breadcrumbs, editor
 // column, overlay, toasts, keyframes, mobile rules. Reader pages must NOT
@@ -534,7 +535,12 @@ function el(tag: string, cls: string): HTMLElement {
 // CM6 layout joins the base sheet so the admin theme sheet (inserted after it)
 // always wins the cascade.
 const DEFAULT_CSS =
-  EDITOR_TOKENS_CSS + EDITOR_CHROME_CSS + EDITOR_CONTENT_CSS + SITE_BANDS_CSS + CM6_CSS
+  EDITOR_TOKENS_CSS +
+  EDITOR_CHROME_CSS +
+  EDITOR_CONTENT_CSS +
+  SITE_BANDS_CSS +
+  CM6_CSS +
+  TABLE_CONTROLS_CSS
 
 function injectStyles(theme?: string, themeAppend?: string): void {
   const STYLE_ID = 'worldnotes-styles'
