@@ -5,7 +5,8 @@
 // hooks and per-page sessions. Includes the regressions from issue #29.
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { EditorView } from '@codemirror/view'
+import { Decoration, EditorView } from '@codemirror/view'
+import type { Extension } from '@codemirror/state'
 import { undo } from '@codemirror/commands'
 import { defaultPlugins } from '../plugins/defaults'
 import { createEditorExtensions, createPageState, refreshLinks } from '../cm6/view'
@@ -19,10 +20,11 @@ let host: HTMLElement | null = null
 function mount(
   doc: string,
   callbacks: EditorCallbacks = {},
+  extra: Extension[] = [],
 ): { view: EditorView; ext: EditorExtensions } {
   host = document.createElement('div')
   document.body.appendChild(host)
-  const ext = createEditorExtensions({ plugins: defaultPlugins, callbacks })
+  const ext = createEditorExtensions({ plugins: defaultPlugins, callbacks, extra })
   view = new EditorView({ parent: host, state: createPageState(doc, ext) })
   return { view, ext }
 }
@@ -326,6 +328,18 @@ describe('link clicks', () => {
     expect(open).not.toHaveBeenCalled()
     expect(onOpenPage).not.toHaveBeenCalled()
     expect(ext.defaultPrevented || wiki.defaultPrevented).toBe(false)
+  })
+
+  it('re-gates the href at click time: a javascript: data-href never opens', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    // A mark no plugin would emit, injected straight into the view.
+    const evil = Decoration.mark({
+      class: 'evil',
+      attributes: { 'data-href': 'javascript:alert(1)' },
+    })
+    mount('click me\nother', {}, [EditorView.decorations.of(Decoration.set([evil.range(0, 5)]))])
+    click(host!.querySelector('.evil')!, { ctrlKey: true })
+    expect(open).not.toHaveBeenCalled()
   })
 })
 
