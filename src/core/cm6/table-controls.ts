@@ -293,17 +293,20 @@ export function tableControls(plugins: ContentPlugin[]): Extension {
 
 /**
  * Layout for the controls. Table lines keep a permanent left gutter (no
- * shift when controls appear); the first table line keeps room above for
- * the column controls. Lines carrying controls become the positioning
- * context; the header's column bar spans its content box (after the
- * gutter), and each column button's inline `left` is a boundary in percent
- * of that box — the same percentages the cells' widths use.
+ * shift when controls appear) and a right inset of half a control, so the
+ * buttons centred on the first and last column boundaries stay inside the
+ * line box (the scroller clips anything past it); the first table line
+ * keeps room above for the column controls. Lines carrying controls become
+ * the positioning context; the header's column bar spans its content box
+ * (between gutter and inset), and each column button's inline `left` is a
+ * boundary in percent of that box — the same percentages the cells' widths
+ * use.
  */
 export const TABLE_CONTROLS_CSS = `
-.cm-content .cm-line.wn-table { padding-left: var(--wn-table-gutter, 2.75rem); }
+.cm-content .cm-line.wn-table { padding-left: var(--wn-table-gutter, 2.75rem); padding-right: calc(var(--wn-table-ctl-size, 1.125rem) / 2); }
 .cm-content .cm-line.wn-table.wn-region-first { margin-top: var(--wn-table-controls-space, 1.5rem); }
 .cm-line.wn-table-has-controls { position: relative; }
-.wn-table-colbar { position: absolute; top: 0; left: var(--wn-table-gutter, 2.75rem); right: 0; height: 0; }
+.wn-table-colbar { position: absolute; top: 0; left: var(--wn-table-gutter, 2.75rem); right: calc(var(--wn-table-ctl-size, 1.125rem) / 2); height: 0; }
 .wn-table-ctl {
   position: absolute;
   z-index: 2;
