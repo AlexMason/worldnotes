@@ -8,7 +8,7 @@ created: 2026-12-04
 mode: automated
 manual_review: local
 workspace: in-place
-pr: ""
+pr: "https://github.com/AlexMason/worldnotes/pull/30"
 ---
 
 # Make CodeMirror 6 the only editor (retire the contenteditable editor)
