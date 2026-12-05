@@ -3,7 +3,7 @@ issue: 29
 title: Make CodeMirror 6 the only editor (retire the contenteditable editor)
 type: feature
 branch: feature/29-cm6-only-editor
-status: in-review
+status: reviewed
 created: 2026-12-04
 mode: automated
 manual_review: local
@@ -258,3 +258,5 @@ Reviewers: Lens A (plan conformance & correctness), Lens B (code quality), Lens 
 Checks after these fixes: typecheck, lint, format check clean; `npm run test:coverage` with the Postgres suites: 82 files, 1440 tests passed (94.86 / 89.27 / 94.92 / 96.22); build ok. Browser (dark, 1457×1017 and 390×800): row positions identical before and after clicking into a table, the click lands on the clicked row, tables align with the text, controls unclipped, Enter on the empty last row leaves the table.
 
 Hand-over at: 8a9c353
+
+Sign-off: user, 2026-12-04 ("review is done, file, merge, clean up").
