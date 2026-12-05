@@ -14,7 +14,8 @@ import { PluginRegistry } from './plugin-registry'
 import type { EditorDOM } from './editor-dom'
 import { createEditorDOM } from './editor-dom'
 import { createEditorState } from './editor-state'
-import { applyTrailNavigation, pageAddressToSlug, seedContentFor } from './editor-navigation'
+import { createSessionNavigation } from './editor-session-nav'
+import type { SessionNavHooks } from './editor-session-nav'
 import { createNotificationSystem } from './notifications'
 import { createEditorSave } from './editor-save'
 import { createChromeSync } from './editor-chrome-sync'
@@ -32,8 +33,6 @@ import { createEditorToolbar } from './editor-toolbar'
 import { createLinkController } from './editor-link'
 import { wikiLinkBase } from '../shared/slug'
 import { Annotation } from '@codemirror/state'
-import type { EditorState } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 
 // ─── EditorBuilder ────────────────────────────────────────────────────────────
@@ -194,36 +193,29 @@ async function mountEditor(
       return resolver.exists(slug)
     })
   let pageExists = makePageExists()
-  /** The page whose state the view shows. */
-  let shown = state.getCurrentPage()
-  const linkContext = (): LinkContext => ({
-    linkBase: wikiLinkBase(shown, options.homeSlug),
-    pageExists,
-  })
 
   const ext = createEditorExtensions({
     plugins: contentPlugins,
-    callbacks: { linkContext },
+    callbacks: {},
     historyDepth: options.historyDepth,
     fetchOriginals: !!options.imageFetcher,
   })
   const { blocksOf } = ext
   const sessions = createPageSessions((doc) => createPageState(doc, ext))
-  const seed = (page: string): string => seedContentFor(page, options.homeSlug)
+  const nav = createSessionNavigation({ state, sessions, pageStore, notifications, options })
+  const linkContext = (): LinkContext => ({
+    linkBase: wikiLinkBase(nav.shown(), options.homeSlug),
+    pageExists,
+  })
+  ext.callbacks.linkContext = linkContext
 
-  // ── Initial page (before the view exists: one paint) ───────────────────
-  const initialText = options.initialContent ?? (await pageStore.load(shown)) ?? seed(shown)
-  const view = new EditorView({ parent: dom.cmHost, state: sessions.fresh(shown, initialText) })
-
-  /** The live state of `page`: the view's for the shown page, else its session. */
-  const stateOf = (page: string): EditorState | undefined =>
-    page === shown ? view.state : sessions.get(page)
-  const textOf = (page: string): string | undefined => stateOf(page)?.doc.toString()
+  // ── Initial page ───────────────────────────────────────────────────────
+  const view = await nav.mount(dom.cmHost)
 
   const save = createEditorSave({
     store: pageStore,
-    textOf,
-    currentPage: () => shown,
+    textOf: nav.textOf,
+    currentPage: nav.shown,
     debounceMs: options.saveDebounceMs,
     onSave: options.onSave,
     onError: () => notifications.notify({ message: 'Failed to save page', type: 'error' }),
@@ -234,7 +226,7 @@ async function mountEditor(
     state,
     options,
     loadedTitle(slug) {
-      if (slug === shown) {
+      if (slug === nav.shown()) {
         return titleOfDoc(
           decorateDocument(view.state.doc.toString(), contentPlugins, linkContext()).doc,
           slug,
@@ -243,116 +235,8 @@ async function mountEditor(
       const text = sessions.get(slug)?.doc.toString()
       return text === undefined ? undefined : pageTitle(text, slug, contentPlugins)
     },
-    onCrumb: (page) => void open(page).catch(reportLoadFailure),
+    onCrumb: nav.open,
   })
-
-  // ── Navigation ─────────────────────────────────────────────────────────
-
-  /** Swap the view to `page`'s session (already present), caret at the start. */
-  function show(page: string): void {
-    sessions.set(shown, view.state)
-    shown = page
-    view.setState(sessions.get(page)!)
-    view.dispatch({ selection: { anchor: 0 } })
-    chrome.paint()
-    swapped()
-    options.onPageLoad?.(page, view.state.doc.toString())
-  }
-
-  /** `setState` fires no view callbacks: re-sync the toolbar and the link field. */
-  function swapped(): void {
-    link.check()
-    toolbar.refresh()
-  }
-
-  /** Session hit (undo kept), else load from the store or seed. */
-  async function ensureSession(page: string): Promise<string> {
-    let target = pageStore.canonicalOf?.(page) ?? page
-    if (stateOf(target)) return target
-    const stored = await pageStore.load(target)
-    // Moved pages: the load may have learned where the page lives now.
-    target = pageStore.canonicalOf?.(target) ?? target
-    if (!stateOf(target)) sessions.fresh(target, stored ?? seed(target))
-    return target
-  }
-
-  /** Show `page` at the current trail (breadcrumb crumbs). */
-  async function open(page: string): Promise<void> {
-    const target = await ensureSession(page)
-    show(target)
-  }
-
-  async function navigateTo(page: string): Promise<void> {
-    const canonical = pageAddressToSlug(page)
-    if (canonical === null) {
-      notifications.notify({
-        id: 'wn-nav',
-        message: `"${page}" is not a valid page address.`,
-        type: 'warning',
-        duration: 3000,
-      })
-      return
-    }
-    // Load BEFORE touching the trail: a rejecting store leaves the editor
-    // exactly as it was.
-    const target = await ensureSession(canonical)
-    if (target !== canonical) {
-      notifications.notify({
-        id: 'wn-nav',
-        message: `/${canonical} moved to /${target}`,
-        type: 'info',
-        duration: 3000,
-      })
-    }
-    applyTrailNavigation(state, target)
-    show(target)
-  }
-
-  function reportLoadFailure(e: unknown): void {
-    console.error('worldnotes: navigation failed', e)
-    notifications.notify({
-      id: 'wn-nav',
-      message: 'Failed to load the page — you are still on the previous one.',
-      type: 'error',
-      duration: 3000,
-    })
-  }
-
-  const navigate = (page: string): void => void navigateTo(page).catch(reportLoadFailure)
-
-  // ── Page moves ─────────────────────────────────────────────────────────
-
-  const mover = createPageMover({
-    state,
-    pageStore,
-    notifications,
-    options,
-    flushSaves: () => save.flush(),
-    retargetSave: (from, to) => save.retarget(from, to),
-    renameSession(from, to) {
-      if (from === shown) {
-        sessions.set(shown, view.state)
-        shown = to
-      }
-      sessions.rename(from, to)
-    },
-    dropSession: (slug) => sessions.drop(slug),
-    textOf,
-    reloadSession(slug, text) {
-      const fresh = sessions.fresh(slug, text)
-      if (slug === shown) {
-        view.setState(fresh)
-        swapped()
-      }
-    },
-    refresh() {
-      // The link base follows the page's new address.
-      refreshLinks(view)
-      chrome.paint()
-      link.check()
-    },
-  })
-  if (mover.canMove()) chrome.setMoveHandler((to) => mover.movePage(to))
 
   // ── Images ─────────────────────────────────────────────────────────────
 
@@ -361,7 +245,7 @@ async function mountEditor(
     upload
       ? insertImages(inputs, {
           view,
-          currentPage: () => shown,
+          currentPage: nav.shown,
           blocksOf,
           upload,
           fetchOriginal: options.imageFetcher,
@@ -380,8 +264,8 @@ async function mountEditor(
     view,
     defs: tokenDefs,
     blocksOf,
-    currentPage: () => shown,
-    getLinkBase: () => wikiLinkBase(shown, options.homeSlug),
+    currentPage: nav.shown,
+    getLinkBase: () => wikiLinkBase(nav.shown(), options.homeSlug),
     suggest: pageStore.suggest?.bind(pageStore),
     onOpenChange: (isOpen) => toolbar.setHidden(isOpen),
     onDropped: () =>
@@ -397,18 +281,52 @@ async function mountEditor(
     insertImages: upload ? (files) => runImages(files) : undefined,
   })
 
+  // ── Chrome hooks ───────────────────────────────────────────────────────
+
+  Object.assign(nav.hooks, {
+    onShown: () => chrome.paint(),
+    onSwapped() {
+      link.check()
+      toolbar.refresh()
+    },
+  } satisfies SessionNavHooks)
+
+  // ── Page moves ─────────────────────────────────────────────────────────
+
+  const mover = createPageMover({
+    state,
+    pageStore,
+    notifications,
+    options,
+    flushSaves: () => save.flush(),
+    retargetSave: (from, to) => save.retarget(from, to),
+    renameSession: nav.rename,
+    dropSession: (slug) => sessions.drop(slug),
+    textOf: nav.textOf,
+    reloadSession: nav.reload,
+    refresh() {
+      // The link base follows the page's new address.
+      refreshLinks(view)
+      chrome.paint()
+      link.check()
+    },
+  })
+  if (mover.canMove()) chrome.setMoveHandler((to) => mover.movePage(to))
+
   // ── View callbacks ─────────────────────────────────────────────────────
 
   Object.assign(ext.callbacks, {
     onDocChange(u) {
-      if (!u.transactions.some((tr) => tr.annotation(externalContent))) save.schedule(shown)
+      if (!u.transactions.some((tr) => tr.annotation(externalContent))) {
+        save.schedule(nav.shown())
+      }
       chrome.docChanged()
       link.check()
       toolbar.schedule()
     },
     onSelectionChange: () => toolbar.schedule(),
     onLinkField: () => void link.open(),
-    onOpenPage: navigate,
+    onOpenPage: nav.navigate,
     onSave: () => void save.saveNow(),
     ...(upload && {
       onPasteImages: (images: ImageInput[]) => void runImages(images),
@@ -424,7 +342,7 @@ async function mountEditor(
   } satisfies EditorCallbacks)
 
   chrome.paint()
-  options.onPageLoad?.(shown, initialText)
+  options.onPageLoad?.(nav.shown(), view.state.doc.toString())
 
   // ── UI plugins ─────────────────────────────────────────────────────────
 
@@ -472,7 +390,7 @@ async function mountEditor(
       dom.container.innerHTML = ''
     },
 
-    navigate,
+    navigate: nav.navigate,
 
     getCurrentPage: () => state.getCurrentPage(),
 
