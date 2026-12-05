@@ -413,10 +413,11 @@ async function mountEditor(
     ...(upload && {
       onPasteImages: (images: ImageInput[]) => void runImages(images),
       onDropImages(files: File[], pos: number | null, skipped: number) {
-        if (pos !== null) view.dispatch({ selection: { anchor: pos } })
         if (skipped > 0) {
           notifications.notify({ message: 'Skipped files that are not images', type: 'warning' })
         }
+        if (files.length === 0) return
+        if (pos !== null) view.dispatch({ selection: { anchor: pos } })
         void runImages(files)
       },
     }),

@@ -34,8 +34,8 @@ export interface EditorCallbacks {
   onLinkField?(): void
   /** Image paste; `pos` is the selection head at paste time. */
   onPasteImages?(images: ImageInput[], pos: number): void
-  /** Image file drop; `pos` is the drop point, or null when unresolvable;
-   *  `skipped` counts dropped files that are not images. */
+  /** File drop (always consumed): the image files (possibly none), the drop
+   *  point or null when unresolvable, and how many files are not images. */
   onDropImages?(files: File[], pos: number | null, skipped: number): void
   /** Link state for decorations (relative wiki-link base, page existence). */
   linkContext?(): LinkContext
@@ -87,7 +87,10 @@ function linkClicks(preview: LivePreview, callbacks: EditorCallbacks): Extension
   })
 }
 
-/** Paste: images to the host, uri-list fallback; text/plain stays CM6-native. */
+/** Paste: images to the host, uri-list fallback; text/plain stays CM6-native.
+ *  File drops never reach CM6 (it would insert the files' raw bytes): images
+ *  go to the host, other files are only counted, and without a host handler
+ *  the drop is refused. */
 function pasteAndDrop(callbacks: EditorCallbacks): Extension {
   return EditorView.domEventHandlers({
     paste(event, view) {
@@ -121,12 +124,13 @@ function pasteAndDrop(callbacks: EditorCallbacks): Extension {
       return true
     },
     drop(event, view) {
-      if (!callbacks.onDropImages) return false
-      const all = Array.from(event.dataTransfer?.files ?? [])
-      const files = all.filter(isImageFile)
-      if (files.length === 0) return false
+      const dt = event.dataTransfer
+      if (!dt?.types.includes('Files')) return false
       event.preventDefault()
-      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+      if (!callbacks.onDropImages) return true
+      const all = Array.from(dt.files)
+      const files = all.filter(isImageFile)
+      const pos = files.length > 0 ? view.posAtCoords({ x: event.clientX, y: event.clientY }) : null
       callbacks.onDropImages(files, pos, all.length - files.length)
       return true
     },

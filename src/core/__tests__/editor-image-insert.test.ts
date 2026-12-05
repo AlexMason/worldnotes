@@ -249,24 +249,24 @@ describe('image drop', () => {
     expect(toasts()).toContain('Skipped files that are not images')
   })
 
-  it('leaves a drop with no images to CM6 (nothing is uploaded)', async () => {
-    const { uploader, editorDiv } = await mount()
-    // CM6 reads dropped files as text, then places them via layout happy-dom
-    // lacks; a reader that never completes keeps that async tail out of the run.
-    const read = vi.fn()
-    vi.stubGlobal(
-      'FileReader',
-      class {
-        readAsText = read
-      },
-    )
-    try {
-      dropFiles(editorDiv, [new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' })])
-      expect(read).toHaveBeenCalledTimes(1)
-      expect(uploader).not.toHaveBeenCalled()
-    } finally {
-      vi.unstubAllGlobals()
-    }
+  it('consumes a drop with no images: nothing inserted, the skip notice shows', async () => {
+    const { instance, uploader, editorDiv } = await mount()
+    const event = dropFiles(editorDiv, [new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' })])
+    expect(event.defaultPrevented).toBe(true)
+    expect(toasts()).toContain('Skipped files that are not images')
+    expect(instance.getContent()).toBe('hello world')
+    expect(uploader).not.toHaveBeenCalled()
+  })
+
+  it('refuses file drops silently without an uploader (CM6 never reads them)', async () => {
+    const { instance, editorDiv } = await mount({ uploader: null })
+    // CM6's own drop would read the file as text and insert it.
+    const read = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementation(() => undefined)
+    const event = dropFiles(editorDiv, [png('pic.png')], 0)
+    expect(event.defaultPrevented).toBe(true)
+    expect(read).not.toHaveBeenCalled()
+    expect(toasts()).toEqual([])
+    expect(instance.getContent()).toBe('hello world')
   })
 
   it('makes the editor a drop target for files only when an uploader exists', async () => {
