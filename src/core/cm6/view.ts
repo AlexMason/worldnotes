@@ -14,7 +14,7 @@ import { decorateDocument } from '../decorate'
 import { clipboardImages, isImageFile } from '../editor-image'
 import type { ImageInput } from '../editor-image'
 import { classifyLinkTarget, isSafeHref } from '../../shared/url-policy'
-import { baseKeymap, pluginKeyBindings, worldnotesKeymap } from './commands'
+import { baseKeymap, insertIndentSpaces, pluginKeyBindings, worldnotesKeymap } from './commands'
 import type { BlocksOf } from './commands'
 import { livePreview, refreshDecorations } from './live-preview'
 import type { LivePreview } from './live-preview'
@@ -153,6 +153,8 @@ export function createEditorExtensions(opts: EditorExtensionOptions): EditorExte
       ),
     ),
     keymap.of(pluginKeyBindings(plugins)),
+    // After the plugins (list/table Tab), before the CM6 defaults.
+    keymap.of([{ key: 'Tab', run: insertIndentSpaces, preventDefault: true }]),
     keymap.of(baseKeymap),
     history(opts.historyDepth === undefined ? {} : { minDepth: opts.historyDepth }),
     EditorView.lineWrapping,

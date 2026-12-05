@@ -180,6 +180,20 @@ describe('issue #29 regressions', () => {
     press('Enter')
     expect(text()).not.toContain('2. ')
   })
+
+  it('Tab outside lists and tables replaces the selection with two spaces (fences too)', () => {
+    mount('plain text')
+    caret(6, 10)
+    const ev = press('Tab')
+    expect(ev.defaultPrevented).toBe(true)
+    expect(text()).toBe('plain   ')
+    expect(view!.state.selection.main.head).toBe(8)
+
+    mount('```\ncode\n```')
+    caret(4)
+    expect(press('Tab').defaultPrevented).toBe(true)
+    expect(text()).toBe('```\n  code\n```')
+  })
 })
 
 describe('worldnotes keymap', () => {

@@ -137,6 +137,13 @@ export function pluginKeyBindings(plugins: ContentPlugin[]): KeyBinding[] {
   )
 }
 
+/** Tab that no plugin claimed (plain lines, fences): replace the selection
+ *  with two spaces. Always consumed so focus never leaves the editor. */
+export const insertIndentSpaces: Command = (view) => {
+  view.dispatch(view.state.replaceSelection('  '), { userEvent: 'input', scrollIntoView: true })
+  return true
+}
+
 export interface WorldnotesKeymapOptions {
   blocksOf: BlocksOf
   /** Mod-k: open the link field. */
