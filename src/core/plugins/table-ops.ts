@@ -2,7 +2,9 @@
 // DOM- and CM6-free: every op reads the full source + selection, finds the
 // table region through the SAME block pass the renderers use (so a pipe line
 // inside a fence is never a table), rebuilds the affected rows and returns a
-// minimal `TextEdit`. Rows keep their own outer-pipe style; the caret lands
+// minimal `TextEdit`. Rows keep their own outer-pipe style unless an edit
+// would leave a blank cell on an unpiped edge (it would re-parse as an outer
+// pipe), then the whole table gets outer pipes; the caret lands
 // at the start of the target cell's content. Ops that do not apply, or that
 // would break the table (header/separator row, last column), return null.
 
@@ -77,8 +79,23 @@ function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | null {
   return { from, to, rows, columns: rows[0]!.cells.length, row: line - region.startLine, col }
 }
 
+/**
+ * Rows whose blank edge cell (or lone cell) would read as an outer pipe — or
+ * lose its last pipe — once written out make EVERY row of the table switch
+ * to outer pipes, so each row keeps its cell count when re-parsed.
+ */
+function keepShape(rows: Row[]): Row[] {
+  const stable = (r: Row): boolean => {
+    const line = rowText(r)
+    return line.includes('|') && parseRow(line).cells.length === r.cells.length
+  }
+  if (rows.every(stable)) return rows
+  return rows.map((r) => ({ lead: r.lead ?? '', cells: r.cells, trail: r.trail ?? '' }))
+}
+
 /** Replace the table with `rows`, caret at the content start of (row, col). */
-function rewrite(text: string, t: Table, rows: Row[], row: number, col: number): TextEdit {
+function rewrite(text: string, t: Table, edited: Row[], row: number, col: number): TextEdit {
+  const rows = keepShape(edited)
   const lines = rows.map(rowText)
   let caret = t.from
   for (let k = 0; k < row; k++) caret += lines[k]!.length + 1
@@ -92,18 +109,17 @@ function rewrite(text: string, t: Table, rows: Row[], row: number, col: number):
   }
 }
 
-/** A blank row shaped like `like` (same outer pipes) with `columns` cells. */
-function blankRow(like: Row, columns: number): Row {
-  return {
-    lead: like.lead === null ? null : '',
-    cells: new Array<string>(columns).fill(BLANK),
-    trail: like.trail === null ? null : '',
-  }
+/**
+ * A blank row with `columns` cells. Always outer pipes: without them its
+ * blank first/last cells would be read as outer segments.
+ */
+function blankRow(columns: number): Row {
+  return { lead: '', cells: new Array<string>(columns).fill(BLANK), trail: '' }
 }
 
 function withRow(text: string, t: Table, at: number, col: number): TextEdit {
   const rows = t.rows.slice()
-  rows.splice(at, 0, blankRow(rows[at - 1 === SEP ? 0 : at - 1]!, t.columns))
+  rows.splice(at, 0, blankRow(t.columns))
   return rewrite(text, t, rows, at, col)
 }
 
@@ -159,12 +175,7 @@ export function deleteColumn(
   const rows = t.rows.map((r) => {
     if (col >= r.cells.length) return r
     const cells = r.cells.filter((_, k) => k !== col)
-    if (cells.length === 0) return { ...r, cells: [''] }
-    // One cell without outer pipes has no pipe left: keep it a table row.
-    if (cells.length === 1 && r.lead === null && r.trail === null) {
-      return { lead: '', cells, trail: '' }
-    }
-    return { ...r, cells }
+    return { ...r, cells: cells.length === 0 ? [''] : cells }
   })
   return rewrite(text, t, rows, t.row === SEP ? 0 : t.row, Math.min(col, t.columns - 2))
 }
