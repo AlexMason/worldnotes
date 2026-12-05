@@ -244,4 +244,17 @@ Reviewers: Lens A (plan conformance & correctness), Lens B (code quality), Lens 
 
 `origin/main` is an ancestor of the branch (fetched 2026-12-04): no incoming commits, no conflicts.
 
-Hand-over at: f88c91b
+### Manual review
+
+| Item | Commit |
+| ---- | ------ |
+| Plan amended (Decisions 3, 4, 5) after the user's table feedback | 6b7a6ac |
+| Editor scrollbars follow the dark scheme (`color-scheme: light dark`) | 8abacf7 |
+| Enter on an empty last table row ends the table (escapes a table on the last line) | a2cc712 |
+| Entering a table no longer moves its cells (zero-width pipes, per-line activation via editor-only `BlockDef.activation`, collapsed separator); one shared grid border; no stray rule | e25a8df |
+| Table controls overlay the table's edges with nothing reserved (no gutter, no top band); `.cm-scroller` no longer clips so edge controls straddle the table edge without covering cell text | 45efc33 |
+| Docs for the control placement | 8a9c353 |
+
+Checks after these fixes: typecheck, lint, format check clean; `npm run test:coverage` with the Postgres suites: 82 files, 1440 tests passed (94.86 / 89.27 / 94.92 / 96.22); build ok. Browser (dark, 1457×1017 and 390×800): row positions identical before and after clicking into a table, the click lands on the clicked row, tables align with the text, controls unclipped, Enter on the empty last row leaves the table.
+
+Hand-over at: 8a9c353
