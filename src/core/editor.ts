@@ -1,6 +1,5 @@
 import type {
   ContentPlugin,
-  BlockRegion,
   LinkContext,
   PageExists,
   UIPlugin,
@@ -23,6 +22,7 @@ import { createPageMover } from './editor-page-move'
 import { decorateDocument } from './decorate'
 import { pageTitle, titleOfDoc } from './page-title'
 import { createEditorExtensions, createPageState, refreshLinks } from './cm6/view'
+import type { EditorCallbacks } from './cm6/view'
 import { createPageSessions } from './cm6/page-sessions'
 import { insertImages } from './cm6/images'
 import { formatAction } from './cm6/commands'
@@ -33,7 +33,6 @@ import { wikiLinkBase } from '../shared/slug'
 import { Annotation } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import type { ViewUpdate } from '@codemirror/view'
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 
 // ─── EditorBuilder ────────────────────────────────────────────────────────────
@@ -207,8 +206,7 @@ async function mountEditor(
     historyDepth: options.historyDepth,
     fetchOriginals: !!options.imageFetcher,
   })
-  const blocksOf = (s: EditorState): BlockRegion[] =>
-    decorateDocument(s.doc.toString(), contentPlugins, linkContext()).blocks
+  const { blocksOf } = ext
   const sessions = createPageSessions((doc) => createPageState(doc, ext))
   const seed = (page: string): string => seedContentFor(page, options.homeSlug)
 
@@ -401,7 +399,7 @@ async function mountEditor(
   // ── View callbacks ─────────────────────────────────────────────────────
 
   Object.assign(ext.callbacks, {
-    onDocChange(u: ViewUpdate) {
+    onDocChange(u) {
       if (!u.transactions.some((tr) => tr.annotation(externalContent))) save.schedule(shown)
       chrome.docChanged()
       link.check()
@@ -422,7 +420,7 @@ async function mountEditor(
         void runImages(files)
       },
     }),
-  })
+  } satisfies EditorCallbacks)
 
   chrome.paint()
   options.onPageLoad?.(shown, initialText)

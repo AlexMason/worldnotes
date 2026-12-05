@@ -58,6 +58,8 @@ export interface EditorExtensions {
   extension: Extension
   preview: LivePreview
   callbacks: EditorCallbacks
+  /** Block regions of a state's document (the walker's memoised pass). */
+  blocksOf: BlocksOf
 }
 
 export const DEFAULT_PLACEHOLDER = 'Start writing… use [[page name]] to link deeper'
@@ -187,7 +189,7 @@ export function createEditorExtensions(opts: EditorExtensionOptions): EditorExte
       if (u.selectionSet) callbacks.onSelectionChange?.(u)
     }),
   ]
-  return { extension, preview, callbacks }
+  return { extension, preview, callbacks, blocksOf }
 }
 
 /** A fresh page state (empty history) over the shared extension set. */
