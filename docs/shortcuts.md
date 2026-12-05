@@ -46,9 +46,9 @@ into real code. The toolbar buttons (including **Table**, which inserts a
 | `Enter`             | Same column in the next row; at the last row it adds a row, or, when that row is empty, turns it into an empty line that ends the table |
 
 These apply only while the caret is in a table. While it is, +/− buttons
-appear: "+" between rows (left gutter) and between columns (above the
-header) inserts there, "−" removes the caret's row or column. The header
-row and the last column cannot be removed.
+appear: "+" on each row boundary (left edge of the table) and on each
+column boundary (top edge of the header) inserts there, "−" removes the
+caret's row or column. The header row and the last column cannot be removed.
 
 ### Document
 
