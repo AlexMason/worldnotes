@@ -78,6 +78,8 @@ row and the last column cannot be removed.
   typing — nothing waits for the next keystroke.
 - **Lists:** `Enter` continues a list item (an empty item ends the list),
   `Tab` / `Shift+Tab` indent / outdent it.
+- **Plain `Tab`** (outside lists and tables, including inside code fences)
+  inserts two spaces; it never moves focus out of the editor.
 - **Ctrl+S requires focus in the editor** (the keymap listens on the edit
   surface).
 

@@ -363,10 +363,13 @@ the stable hooks are the `.wn-*` classes:
   style; `.wn-table-cell-empty` spacer for `||` cells),
   `.wn-table-sep-collapsed` (separator line while the caret is outside the
   table), `.wn-table-has-controls`, and the +/− buttons `.wn-table-ctl`
-  (`-row-add`, `-row-del`, `-col-add`, `-col-del`, placement `-after` /
-  `-end`), sized by `--wn-table-ctl-size`, `--wn-table-gutter`,
+  (`-row-add`, `-row-del`, `-col-add`, `-col-del`, row placement
+  `-after`); column buttons sit in one `.wn-table-colbar` at the start of
+  the header line, positioned at the column boundaries (never inside a
+  cell). Sized by `--wn-table-ctl-size`, `--wn-table-gutter`,
   `--wn-table-controls-space` (44 px `--wn-touch-target` under
-  `pointer: coarse`).
+  `pointer: coarse`); table lines reserve half a control of right padding
+  so edge buttons stay inside the scroller.
 - **Editor chrome:** `.wn-root`, `.wn-toolbar`, `.wn-toolbar-group`,
   `.wn-toolbar-btn` (`--bold|italic|underline|list|table|link|image`), `.wn-link-field`
   (a `form`), `.wn-link-field-input`, `.wn-link-field-btn`

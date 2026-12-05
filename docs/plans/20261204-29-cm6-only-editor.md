@@ -195,7 +195,46 @@ Commands: `npm run typecheck`, `npm run lint`, `npm test`, `WN_TEST_PG_URL=postg
 - 2026-12-04 (step 5, minor): breadcrumb/title/move-field glue lives in `src/core/editor-chrome-sync.ts` and CM6 image insertion in `src/core/cm6/images.ts`. `EditorCallbacks.onDropImages` gained a third `skipped` argument so the "Skipped files that are not images" toast survives. The toolbar and link field are not mounted in this step's commit (Mod-k inert) because their contenteditable-bound modules are re-bound in step 6; their old `[M]` tests were deleted here and are rewritten in step 6. Contenteditable-only test files (clipboard, selection, shortcuts, links) were deleted; their feature-level assertions moved to `editor-integration.test.ts` and `cm6-view.test.ts`. The orphaned legacy lifecycle keeps compiling via a local `LegacyEditorInstance` until step 7.
 - 2026-12-04 (step 6, minor): `SHORTCUT_BINDINGS` rows carry a `bindings` field (the CM6 key names each row documents) so a test pins documented keys and the keymap to each other both ways. Toolbar format buttons share `formatAction` in `cm6/commands.ts` with the chords.
 - 2026-12-04 (step 7, minor): the internal CM6 link callback is named `onOpenPage` (was `onNavigate`); `createEditorDOM` builds the `.wn-cm-host` directly (`EditorDOM.cmHost` replaces `editorDiv`/`placeholder`); all `.wn-remote-cursor*` CSS removed (nothing creates it); `editor-format.ts` carries its own line-range helper after `editor-text-ops.ts` was deleted; `index.ts` also exports `decorateDocument`, `PluginRegistry`, `defaultUiPlugins` and the decoration / key-command types. Coverage after deletion: statements 90.66%, branches 85.77%, functions 89.65%, lines 91.89%.
+- 2026-12-04 (review fixes, minor): page switching moved out of `mountEditor` into `src/core/editor-session-nav.ts` (`createSessionNavigation`); one memoised `cachedDocument(text, plugins)` in `document.ts` replaces the three per-consumer block caches; `plugins/table.ts` exports one `splitRow` used by detection, rendering, `table-ops.ts` and the controls (`RowMeta.cellStart`/`outerEnd` dropped; Design's `stripOuter` is now `splitRow`); column controls moved from inside header cells (step 4 note) to one `.wn-table-colbar` widget at the header line start, positioned from the table's percentage widths; table ops switch a pipeless table to outer pipes when a blank edge cell would otherwise read as an outer pipe; `EditorExtensionOptions.fetchOriginals` gates GIF-HTML paste; plain Tab inserts two spaces (restores today's behaviour); file drops never fall through to CM6's raw-text insertion.
 
 ## Review
 
 Mode: sub-agents
+
+Reviewers: Lens A (plan conformance & correctness), Lens B (code quality), Lens C (security & scalability), plus an agent-driven real-browser pass (headless Chromium against a dev server on a throwaway database, desktop and 390px mobile emulation). After fixes: `npm run typecheck`, `npm run lint`, `npm run format:check` clean; `npm run test:coverage` with the Postgres suites: 82 files, 1438 tests passed; coverage 94.92 / 89.32 / 95 / 96.27 (statements / branches / functions / lines); `npm run build` ok.
+
+### Fixed (related)
+
+| Finding | Source | Severity | Commit |
+| ------- | ------ | -------- | ------ |
+| Table ops broke tables without outer pipes (edge column insert, new blank rows) and tests pinned the broken output | A | major | c25b1a9 |
+| Plain Tab moved focus out of the editor instead of inserting two spaces | A | major | d974fa6 |
+| Column controls inside header cells split each header cell into two boxes (per-character wrapping on mobile) | browser | major | d7bb6ef |
+| Dropping a non-image file inserted its raw contents into the page | browser (Step 7 report) | major | 1ae17b5 |
+| `editor-save` guards (empty-save skip, in-flight flush) untested | B | major | d88763a |
+| Table button below a table merged into it | A | minor | f03bf58 |
+| Ctrl/Cmd with any mouse button opened links | A | minor | 3359777 |
+| Edge column controls clipped at narrow widths | browser | minor | 06e942b |
+| GIF-HTML paste swallowed without an image fetcher | C | minor | 98112d0 |
+| Three single-entry block caches; extra full parse per Enter/Tab | C, B | minor | ca409ea |
+| Pipe-splitting rule triplicated; controls dispatch bypassed `applyTextEdit`; controls `build` too large | B | minor | 5487d13 |
+| `formatAction` non-exhaustive; chord markers duplicated | B | minor | 47f34bc |
+| Untyped `Object.assign` callbacks; `blocksOf` defined twice | B | minor | 5d0cc3f |
+| `setContent` whole-document replace | B | minor | 303cd61 |
+| Shown-page reload after a move untested | B | minor | 1aa5721 |
+| Click-time `data-href` re-gate untested | B | minor | 62d1002 |
+| `mountEditor` ~340 lines with forward references | B | minor | 2588320 |
+
+### Deferred
+
+- *nit (C):* selection-only moves rebuild all decoration objects (walk itself is memoised); within the accepted whole-document risk.
+- *nit (B):* tests asserting absence of retired CSS strings; `buffers` naming left in the page-move test harness.
+- *nit (B):* `editor-format.ts` line helper duplicates `text-edit.ts` `lineStarts`/`lineAt`.
+- *nit (B):* unused fields/options: `PageSessions.has`, `DecoratedDocument.lineStarts`, `EditorExtensionOptions.placeholder`/`extra`, `EditorExtensions.preview`, `onPasteImages` `pos`, span `target` attr in `link.ts`, unreachable `at < 0` branch in `wikiLink.ts`, unused `DecorationSpan.activeCls`.
+- *nit (fix agent):* two table-control clicks within CM6's grouping delay can merge into one undo step.
+- *nit (browser):* at 390px a short header label in a narrow column ("Qty") can wrap below the dimmed pipe while the caret is in the table.
+- *unrelated, pre-existing (C):* out-of-order navigation loads can land on the wrong page; "Load theirs" from the conflict toast writes into whichever page is shown; a pending autosave for page A is replaced when typing on page B within the debounce (single save-timer slot, same as `main`).
+
+### Dismissed
+
+- None.
