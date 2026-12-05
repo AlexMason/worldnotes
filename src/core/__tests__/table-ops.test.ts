@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { buildDocument } from '../document'
 import { defaultPlugins } from '../plugins/defaults'
 import { tablePlugin } from '../plugins/table'
@@ -12,7 +12,7 @@ import {
   nextRowSameColumn,
   prevCell,
 } from '../plugins/table-ops'
-import type { TextEdit, TextSelection } from '../types'
+import type { ContentPlugin, TextEdit, TextSelection } from '../types'
 
 const ctx = { plugins: defaultPlugins }
 
@@ -258,6 +258,26 @@ describe('table keymap', () => {
       tables: table([0, 2], [2, 2]),
     })
     expect(run(key('Enter'), 'not a table^')).toBeNull()
+  })
+
+  it('never runs the block parser on a line without a pipe', () => {
+    const match = vi.fn(() => null)
+    const spy: ContentPlugin = {
+      name: 'spy',
+      version: '1.0.0',
+      kind: 'content',
+      tokens: [],
+      blocks: [{ type: 'spy', match, lineMode: () => 'verbatim', wrapperClass: '' }],
+    }
+    const plugins = [...defaultPlugins, spy]
+    const text = 'plain text\n| a | b |\n| - | - |'
+    for (const b of tablePlugin.keymap!) {
+      expect(b.run(text, { anchor: 3, head: 3 }, { plugins })).toBeNull()
+    }
+    expect(match).not.toHaveBeenCalled()
+    // The spy is wired: on a table line the block pass runs.
+    expect(nextCell(text, { anchor: 13, head: 13 }, { plugins })).not.toBeNull()
+    expect(match).toHaveBeenCalled()
   })
 })
 

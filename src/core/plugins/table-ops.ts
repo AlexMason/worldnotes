@@ -67,6 +67,10 @@ function cellOffset(r: Row, col: number): number {
 function tableAt(text: string, sel: TextSelection, ctx: Ctx): Table | null {
   const starts = lineStarts(text)
   const line = lineAt(starts, sel.head)
+  // Every table row holds a pipe: skip the block pass everywhere else.
+  const end = line + 1 < starts.length ? starts[line + 1]! - 1 : text.length
+  const pipe = text.indexOf('|', starts[line])
+  if (pipe === -1 || pipe > end) return null
   const region = blockAtLine(text, line, ctx.plugins)
   if (!region || region.type !== 'table') return null
   const from = starts[region.startLine]!

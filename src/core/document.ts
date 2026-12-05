@@ -100,6 +100,21 @@ export function buildDocument(text: string, plugins: ContentPlugin[]): DocModel 
   return { lines, blocks }
 }
 
+let last: { text: string; plugins: ContentPlugin[]; doc: DocModel } | null = null
+
+/**
+ * `buildDocument` memoised on the last (document string, plugin list) pair:
+ * the decoration walker, plugin key commands and the table controls share
+ * ONE block pass per document version instead of evicting each other's
+ * caches. The model is shared — callers must not mutate it.
+ */
+export function cachedDocument(text: string, plugins: ContentPlugin[]): DocModel {
+  if (last?.text !== text || last.plugins !== plugins) {
+    last = { text, plugins, doc: buildDocument(text, plugins) }
+  }
+  return last.doc
+}
+
 function verbatimTokens(line: string): Token[] {
   // Empty region line → NO tokens, mirroring how tokenizeLine yields [] for
   // empty lines so both renderers emit their <br> placeholder identically.

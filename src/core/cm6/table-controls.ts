@@ -6,11 +6,11 @@
 // `table-ops` commands and apply their `TextEdit` as ONE transaction, so the
 // document stays the exact markdown source and undo sees one step.
 
-import type { Extension, Range, Text } from '@codemirror/state'
+import type { Extension, Range } from '@codemirror/state'
 import { Decoration, ViewPlugin, WidgetType } from '@codemirror/view'
 import type { DecorationSet, EditorView, ViewUpdate } from '@codemirror/view'
-import type { BlockRegion, ContentPlugin, TextEdit, TextSelection } from '../types'
-import { buildDocument } from '../document'
+import type { ContentPlugin, TextEdit, TextSelection } from '../types'
+import { cachedDocument } from '../document'
 import { deleteColumn, deleteRow, insertColumn, insertRow } from '../plugins/table-ops'
 
 type ControlKind = 'row-add' | 'row-del' | 'col-add' | 'col-del'
@@ -150,19 +150,15 @@ interface Built {
 
 const NONE: Built = { deco: Decoration.none, key: '' }
 
-function build(
-  view: EditorView,
-  plugins: ContentPlugin[],
-  blocksFor: (doc: Text) => BlockRegion[],
-  prevKey: string,
-): Built | null {
+function build(view: EditorView, plugins: ContentPlugin[], prevKey: string): Built | null {
   const { state } = view
   const sel = state.selection.main
   const caretLine = state.doc.lineAt(sel.head)
   // Every table line holds a pipe: skip the block pass everywhere else.
   if (!caretLine.text.includes('|')) return NONE
   const lineIdx = caretLine.number - 1
-  const region = blocksFor(state.doc).find(
+  const text = state.doc.toString()
+  const region = cachedDocument(text, plugins).blocks.find(
     (b) => b.type === 'table' && lineIdx >= b.startLine && lineIdx <= b.endLine,
   )
   if (!region) return NONE
@@ -176,7 +172,6 @@ function build(
   // `null`: nothing the controls depend on changed (caller keeps its set).
   if (key === prevKey) return null
 
-  const text = state.doc.toString()
   const selection = { anchor: sel.anchor, head: sel.head }
   const refused = (kind: ControlKind, index: number): boolean =>
     OPS[kind](text, selection, { plugins }, index) === null
@@ -265,29 +260,16 @@ function build(
 
 /** +/− row/column controls for the table under the caret. */
 export function tableControls(plugins: ContentPlugin[]): Extension {
-  // Block regions per document; selection-only updates reuse them. The
-  // block pass is used directly (not `decorateDocument`) so this plugin never
-  // evicts live preview's single-entry decoration memo.
-  let blocksDoc: Text | null = null
-  let blocks: BlockRegion[] = []
-  const blocksFor = (doc: Text): BlockRegion[] => {
-    if (doc !== blocksDoc) {
-      blocks = buildDocument(doc.toString(), plugins).blocks
-      blocksDoc = doc
-    }
-    return blocks
-  }
-
   return ViewPlugin.fromClass(
     class {
       built: Built
       constructor(view: EditorView) {
-        this.built = build(view, plugins, blocksFor, '') ?? NONE
+        this.built = build(view, plugins, '') ?? NONE
       }
       update(u: ViewUpdate): void {
         if (!u.docChanged && !u.selectionSet) return
         // A document change can alter disabled states and positions.
-        const next = build(u.view, plugins, blocksFor, u.docChanged ? '' : this.built.key)
+        const next = build(u.view, plugins, u.docChanged ? '' : this.built.key)
         if (next) this.built = next
       }
     },

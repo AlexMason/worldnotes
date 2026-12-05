@@ -4,7 +4,7 @@
 // stable (never a whole-document replace).
 
 import type { BlockRegion, ContentPlugin, TextEdit, TextSelection } from './types'
-import { buildDocument } from './document'
+import { cachedDocument } from './document'
 
 export type { TextEdit, TextSelection, TextCommand, PluginKeyBinding } from './types'
 
@@ -54,22 +54,17 @@ export function lineAt(starts: number[], pos: number): number {
   return lo
 }
 
-let lastBlocks: { text: string; plugins: ContentPlugin[]; blocks: BlockRegion[] } | null = null
-
 /**
  * The block region (fence, table …) covering source line `line`, if any.
- * The block pass is memoised on the last (text, plugins) pair so key
- * commands falling through several plugins parse the document once.
+ * Reads the shared `cachedDocument` pass, so key commands falling through
+ * several plugins parse the document once.
  */
 export function blockAtLine(
   text: string,
   line: number,
   plugins: ContentPlugin[],
 ): BlockRegion | null {
-  if (lastBlocks?.text !== text || lastBlocks.plugins !== plugins) {
-    lastBlocks = { text, plugins, blocks: buildDocument(text, plugins).blocks }
-  }
-  for (const b of lastBlocks.blocks) {
+  for (const b of cachedDocument(text, plugins).blocks) {
     if (line >= b.startLine && line <= b.endLine) return b
   }
   return null

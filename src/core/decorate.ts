@@ -14,7 +14,7 @@ import type {
   LinkContext,
   Token,
 } from './types'
-import { buildDocument } from './document'
+import { cachedDocument } from './document'
 import { buildPluginMap } from './plugin-map'
 import { scanInline } from './tokenizer'
 
@@ -64,7 +64,7 @@ export function decorateDocument(
 }
 
 function walk(text: string, plugins: ContentPlugin[], links: LinkContext): DecoratedDocument {
-  const doc = buildDocument(text, plugins)
+  const doc = cachedDocument(text, plugins)
   const map = buildPluginMap(plugins)
   const inlineDefs = plugins
     .flatMap((p) => p.tokens)
