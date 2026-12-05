@@ -4,7 +4,7 @@
 // history, selection mapping and decorations stay stable (Decision 9).
 // Line/word ops are CM6 built-ins (Decision 7).
 
-import type { EditorState } from '@codemirror/state'
+import type { EditorState, SelectionRange } from '@codemirror/state'
 import type { Command, EditorView, KeyBinding } from '@codemirror/view'
 import {
   copyLineDown,
@@ -57,29 +57,42 @@ export function blockLineSet(blocks: BlockRegion[]): Set<number> {
   return lines
 }
 
-/**
- * Wrap/unwrap the selection with `open`/`close` (bold, italic, underline).
- * Inside a fence or table the chord is consumed and does nothing.
- */
-export function formatCommand(blocksOf: BlocksOf, open: string, close: string = open): Command {
-  return (view) => {
-    const { state } = view
-    if (selectionInBlock(state, blocksOf(state))) return true
-    const text = state.doc.toString()
-    const { from, to } = state.selection.main
-    const r = toggleWrap(text, from, to, open, close)
-    if (r.text === text) return true
-    applyTextEdit(
-      view,
-      editFromText(text, r.text, { anchor: r.start, head: r.end }),
-      'input.format',
-    )
-    return true
-  }
+/** Toolbar/chord formatting actions. */
+export type WrapAction = 'bold' | 'italic' | 'underline'
+export type FormatAction = WrapAction | 'list' | 'table'
+
+/** Markers of the wrap formats — the one table chords and toolbar share. */
+const WRAPS: Record<WrapAction, readonly [open: string, close: string]> = {
+  bold: ['**', '**'],
+  italic: ['*', '*'],
+  underline: ['<u>', '</u>'],
 }
 
-/** Toolbar/chord formatting actions. */
-export type FormatAction = 'bold' | 'italic' | 'underline' | 'list' | 'table'
+type SelectionEdit = (text: string, sel: SelectionRange, blocks: BlockRegion[]) => TextEdit | null
+
+/** Run `edit` on the main selection; inside a fence or table it is consumed
+ *  and does nothing. Always true (consumed). */
+function guardedFormat(view: EditorView, blocksOf: BlocksOf, edit: SelectionEdit): boolean {
+  const { state } = view
+  const blocks = blocksOf(state)
+  if (selectionInBlock(state, blocks)) return true
+  const result = edit(state.doc.toString(), state.selection.main, blocks)
+  if (result) applyTextEdit(view, result, 'input.format')
+  return true
+}
+
+const wrapEdit =
+  (action: WrapAction): SelectionEdit =>
+  (text, { from, to }) => {
+    const [open, close] = WRAPS[action]
+    const r = toggleWrap(text, from, to, open, close)
+    return r.text === text ? null : editFromText(text, r.text, { anchor: r.start, head: r.end })
+  }
+
+/** Wrap/unwrap the selection (bold, italic, underline) — the chord binding. */
+function wrapCommand(blocksOf: BlocksOf, action: WrapAction): Command {
+  return (view) => guardedFormat(view, blocksOf, wrapEdit(action))
+}
 
 /**
  * Run a formatting action on the main selection — the ONE implementation the
@@ -95,27 +108,23 @@ export function formatAction(
 ): boolean {
   switch (action) {
     case 'bold':
-      return formatCommand(blocksOf, '**')(view)
     case 'italic':
-      return formatCommand(blocksOf, '*')(view)
     case 'underline':
-      return formatCommand(blocksOf, '<u>', '</u>')(view)
+      return guardedFormat(view, blocksOf, wrapEdit(action))
+    case 'list':
+      return guardedFormat(view, blocksOf, (text, { from, to }, blocks) => {
+        const r = toggleList(text, from, to, blockLineSet(blocks))
+        return r && editFromText(text, r.text, { anchor: r.start, head: r.end })
+      })
+    case 'table':
+      return guardedFormat(view, blocksOf, (text, { anchor, head }) =>
+        insertTable(text, { anchor, head }, { plugins }),
+      )
+    default: {
+      const unknown: never = action
+      throw new Error(`Unknown format action: ${String(unknown)}`)
+    }
   }
-  const { state } = view
-  const blocks = blocksOf(state)
-  if (selectionInBlock(state, blocks)) return true
-  const text = state.doc.toString()
-  const { from, to, anchor, head } = state.selection.main
-  if (action === 'list') {
-    const r = toggleList(text, from, to, blockLineSet(blocks))
-    if (!r) return true
-    const selection = { anchor: r.start, head: r.end }
-    applyTextEdit(view, editFromText(text, r.text, selection), 'input.format')
-    return true
-  }
-  const edit = insertTable(text, { anchor, head }, { plugins })
-  if (edit) applyTextEdit(view, edit, 'input.format')
-  return true
 }
 
 /** Adapt a pure plugin `TextCommand`; null falls through to the next binding. */
@@ -170,9 +179,9 @@ export function worldnotesKeymap(opts: WorldnotesKeymapOptions): KeyBinding[] {
       return true
     }
   return [
-    { key: 'Mod-b', run: formatCommand(opts.blocksOf, '**'), preventDefault: true },
-    { key: 'Mod-i', run: formatCommand(opts.blocksOf, '*'), preventDefault: true },
-    { key: 'Mod-u', run: formatCommand(opts.blocksOf, '<u>', '</u>'), preventDefault: true },
+    { key: 'Mod-b', run: wrapCommand(opts.blocksOf, 'bold'), preventDefault: true },
+    { key: 'Mod-i', run: wrapCommand(opts.blocksOf, 'italic'), preventDefault: true },
+    { key: 'Mod-u', run: wrapCommand(opts.blocksOf, 'underline'), preventDefault: true },
     { key: 'Mod-k', run: run(opts.onLinkField), preventDefault: true },
     { key: 'Mod-s', run: run(opts.onSave), preventDefault: true },
     { key: 'Mod-Shift-d', run: copyLineDown, preventDefault: true },
