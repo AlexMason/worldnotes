@@ -238,3 +238,9 @@ Reviewers: Lens A (plan conformance & correctness), Lens B (code quality), Lens 
 ### Dismissed
 
 - None.
+
+### Update from main
+
+`origin/main` is an ancestor of the branch (fetched 2026-12-04): no incoming commits, no conflicts.
+
+Hand-over at: f88c91b
