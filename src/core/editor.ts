@@ -25,7 +25,10 @@ import { pageTitle, titleOfDoc } from './page-title'
 import { createEditorExtensions, createPageState, refreshLinks } from './cm6/view'
 import { createPageSessions } from './cm6/page-sessions'
 import { insertImages } from './cm6/images'
+import { formatAction } from './cm6/commands'
 import type { ImageInput } from './editor-image'
+import { createEditorToolbar } from './editor-toolbar'
+import { createLinkController } from './editor-link'
 import { wikiLinkBase } from '../shared/slug'
 import { Annotation } from '@codemirror/state'
 import type { EditorState } from '@codemirror/state'
@@ -260,7 +263,14 @@ async function mountEditor(
     view.setState(sessions.get(page)!)
     view.dispatch({ selection: { anchor: 0 } })
     chrome.paint()
+    swapped()
     options.onPageLoad?.(page, view.state.doc.toString())
+  }
+
+  /** `setState` fires no view callbacks: re-sync the toolbar and the link field. */
+  function swapped(): void {
+    link.check()
+    toolbar.refresh()
   }
 
   /** Session hit (undo kept), else load from the store or seed. */
@@ -338,12 +348,16 @@ async function mountEditor(
     textOf,
     reloadSession(slug, text) {
       const fresh = sessions.fresh(slug, text)
-      if (slug === shown) view.setState(fresh)
+      if (slug === shown) {
+        view.setState(fresh)
+        swapped()
+      }
     },
     refresh() {
       // The link base follows the page's new address.
       refreshLinks(view)
       chrome.paint()
+      link.check()
     },
   })
   if (mover.canMove()) chrome.setMoveHandler((to) => mover.movePage(to))
@@ -364,13 +378,44 @@ async function mountEditor(
         })
       : Promise.resolve()
 
+  // ── Toolbar and link field ─────────────────────────────────────────────
+  // The link field takes the toolbar row while open (buttons hidden); the
+  // Link button and Ctrl+K both open it.
+
+  const tokenDefs = contentPlugins.flatMap((p) => p.tokens)
+  const link = createLinkController({
+    host: dom.toolbar,
+    view,
+    defs: tokenDefs,
+    blocksOf,
+    currentPage: () => shown,
+    getLinkBase: () => wikiLinkBase(shown, options.homeSlug),
+    suggest: pageStore.suggest?.bind(pageStore),
+    onOpenChange: (isOpen) => toolbar.setHidden(isOpen),
+    onDropped: () =>
+      notifications.notify({ message: 'The page changed: link not added.', type: 'warning' }),
+  })
+  const toolbar = createEditorToolbar({
+    host: dom.toolbar,
+    view,
+    defs: tokenDefs,
+    blocksOf,
+    format: (action) => formatAction(view, action, blocksOf, contentPlugins),
+    openLink: () => link.open(),
+    insertImages: upload ? (files) => runImages(files) : undefined,
+  })
+
   // ── View callbacks ─────────────────────────────────────────────────────
 
   Object.assign(ext.callbacks, {
     onDocChange(u: ViewUpdate) {
       if (!u.transactions.some((tr) => tr.annotation(externalContent))) save.schedule(shown)
       chrome.docChanged()
+      link.check()
+      toolbar.schedule()
     },
+    onSelectionChange: () => toolbar.schedule(),
+    onLinkField: () => void link.open(),
     onNavigate: navigate,
     onSave: () => void save.saveNow(),
     ...(upload && {
@@ -413,6 +458,8 @@ async function mountEditor(
       stopExistenceSync?.()
       stopTitleSync?.()
       save.cancel()
+      link.destroy()
+      toolbar.destroy()
       view.destroy()
       notifications.destroy()
       for (const plugin of contentPlugins) {

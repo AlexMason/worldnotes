@@ -29,10 +29,7 @@ import type { NotificationSystem } from './notifications'
 import type { ToastOptions } from './types'
 import { syncLinkExistence } from './link-existence-sync'
 import { createPageMover } from './editor-page-move'
-import { createEditorToolbar } from './editor-toolbar'
-import { createLinkController } from './editor-link'
 import { classifyLinkTarget, isSafeHref } from '../shared/url-policy'
-import { wikiLinkBase } from '../shared/slug'
 
 /** The legacy instance keeps its contenteditable test hooks until step 7. */
 export interface LegacyEditorInstance extends EditorInstance {
@@ -204,13 +201,9 @@ export function createEditorLifecycle(
       })
     }
 
-    // ── Link field, editing keymap, formatting toolbar ─────────────────
-    // Declared together, before any listener exists: the controller hides the
-    // toolbar's buttons while its field is open, the keymap and the toolbar
-    // both call the controller (Ctrl+K / Link button), and the toolbar's
-    // buttons run the keymap's format actions.
+    // ── Editing keymap ─────────────────────────────────────────────────
+    // The toolbar and link field run on the CM6 editor only (editor.ts).
 
-    const tokenDefs = contentPlugins.flatMap((p) => p.tokens)
     const blockLines = (text: string): ReadonlySet<number> => {
       const lines = new Set<number>()
       for (const block of buildDocument(text, contentPlugins).blocks) {
@@ -219,27 +212,16 @@ export function createEditorLifecycle(
       return lines
     }
 
-    const linkController = createLinkController({
-      ...commitDeps,
-      host: dom.toolbar,
-      defs: tokenDefs,
-      getLinkBase: () => wikiLinkBase(state.getCurrentPage(), options.homeSlug),
-      suggest: pageStore.suggest?.bind(pageStore),
-      onOpenChange: (open) => toolbar.setHidden(open),
-      onDropped: () =>
-        notifications.notify({ message: 'The page changed: link not added.', type: 'warning' }),
-    })
-
     const keymap = createEditingKeymap({
       ...commitDeps,
       saveNow: () => void saveNow(),
       blockLines,
-      openLink: () => linkController.open(),
+      openLink: () => false,
     })
 
-    // Photo upload context (paste/drop below, and the toolbar's Image
-    // button). Only built when the host supplied an uploader; without one
-    // every image handler falls through to the text behavior.
+    // Photo upload context (paste/drop below). Only built when the host
+    // supplied an uploader; without one every image handler falls through to
+    // the text behavior.
     const imageCtx: ImageInsertContext | null = options.imageUploader
       ? {
           upload: options.imageUploader,
@@ -249,19 +231,6 @@ export function createEditorLifecycle(
           dismiss: (id) => notifications.dismiss(id),
         }
       : null
-
-    const toolbar = createEditorToolbar({
-      host: dom.toolbar,
-      editorEl: dom.editorDiv,
-      defs: tokenDefs,
-      getCurrentPage: () => state.getCurrentPage(),
-      pageExists: (page) => buffers.hasPage(page),
-      getPageText: (page) => buffers.getPageText(page),
-      blockLines,
-      format: (action) => keymap.format(action),
-      openLink: () => linkController.open(),
-      insertImages: imageCtx ? (files) => insertImages(files, imageCtx) : undefined,
-    })
 
     // ── Input handler ──────────────────────────────────────────────────────
 
@@ -391,7 +360,7 @@ export function createEditorLifecycle(
     })
 
     // ── Photos: paste / drop → upload → `![name](url)` ─────────────────
-    // (imageCtx is built above, next to the toolbar that shares it.)
+    // (imageCtx is built above.)
 
     dom.editorDiv.addEventListener('dragover', (e: DragEvent) => {
       // A drop only fires when dragover is cancelled; files only (text drags
@@ -730,8 +699,6 @@ export function createEditorLifecycle(
     return {
       destroy() {
         stopExistenceSync?.()
-        linkController.destroy()
-        toolbar.destroy()
         stopTitleSync?.()
         state.clearSaveTimer()
         notifications.destroy()

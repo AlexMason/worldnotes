@@ -23,7 +23,8 @@ import {
 } from '@codemirror/commands'
 import type { BlockRegion, ContentPlugin, TextCommand, TextEdit } from '../types'
 import { editFromText } from '../text-edit'
-import { toggleWrap } from '../editor-format'
+import { toggleList, toggleWrap } from '../editor-format'
+import { insertTable } from '../plugins/table-ops'
 
 /** Dispatch a pure-string edit as a single minimal change. */
 export function applyTextEdit(view: EditorView, edit: TextEdit, userEvent = 'input'): void {
@@ -48,6 +49,13 @@ export function selectionInBlock(state: EditorState, blocks: BlockRegion[]): boo
   )
 }
 
+/** Source line indices inside block regions (fences, tables). */
+export function blockLineSet(blocks: BlockRegion[]): Set<number> {
+  const lines = new Set<number>()
+  for (const b of blocks) for (let i = b.startLine; i <= b.endLine; i++) lines.add(i)
+  return lines
+}
+
 /**
  * Wrap/unwrap the selection with `open`/`close` (bold, italic, underline).
  * Inside a fence or table the chord is consumed and does nothing.
@@ -63,6 +71,46 @@ export function formatCommand(blocksOf: BlocksOf, open: string, close: string = 
     applyTextEdit(view, editFromText(text, r.text, { anchor: r.start, head: r.end }), 'input.format')
     return true
   }
+}
+
+/** Toolbar/chord formatting actions. */
+export type FormatAction = 'bold' | 'italic' | 'underline' | 'list' | 'table'
+
+/**
+ * Run a formatting action on the main selection — the ONE implementation the
+ * chords and the toolbar buttons share. Inside a fence or table it is
+ * consumed and does nothing; the list toggle skips block lines of a
+ * selection that spans one. Always true (consumed).
+ */
+export function formatAction(
+  view: EditorView,
+  action: FormatAction,
+  blocksOf: BlocksOf,
+  plugins: ContentPlugin[],
+): boolean {
+  switch (action) {
+    case 'bold':
+      return formatCommand(blocksOf, '**')(view)
+    case 'italic':
+      return formatCommand(blocksOf, '*')(view)
+    case 'underline':
+      return formatCommand(blocksOf, '<u>', '</u>')(view)
+  }
+  const { state } = view
+  const blocks = blocksOf(state)
+  if (selectionInBlock(state, blocks)) return true
+  const text = state.doc.toString()
+  const { from, to, anchor, head } = state.selection.main
+  if (action === 'list') {
+    const r = toggleList(text, from, to, blockLineSet(blocks))
+    if (!r) return true
+    const selection = { anchor: r.start, head: r.end }
+    applyTextEdit(view, editFromText(text, r.text, selection), 'input.format')
+    return true
+  }
+  const edit = insertTable(text, { anchor, head }, { plugins })
+  if (edit) applyTextEdit(view, edit, 'input.format')
+  return true
 }
 
 /** Adapt a pure plugin `TextCommand`; null falls through to the next binding. */

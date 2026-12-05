@@ -6,6 +6,8 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { createShortcutsHelpPlugin } from '../plugins/shortcuts-help'
 import { SHORTCUT_BINDINGS } from '../shortcuts'
 import { createEditor } from '../editor'
+import { baseKeymap, worldnotesKeymap } from '../cm6/commands'
+import { tablePlugin } from '../plugins/table'
 import { createMemoryPageStore } from '../memory-page-store'
 
 function press(init: KeyboardEventInit): KeyboardEvent {
@@ -105,11 +107,41 @@ describe('shortcuts-help in the mounted editor', () => {
     const p = container.querySelector('.wn-overlay .wn-shortcuts') as HTMLElement
     expect(p).not.toBeNull()
     expect(p.style.display).toBe('none')
+    const groups = Array.from(p.querySelectorAll('.wn-shortcuts-group-name')).map(
+      (g) => g.textContent,
+    )
+    expect(groups).toContain('Tables')
+    expect(p.textContent).toContain('Next / previous cell')
+    expect(p.textContent).toContain('Same column in the next row')
 
-    press({ key: '/', ctrlKey: true })
+    // Ctrl+/ in the editor: the overlay toggles, CM6's toggleComment never runs.
+    const content = container.querySelector('.cm-content') as HTMLElement
+    content.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '/', ctrlKey: true, bubbles: true, cancelable: true }),
+    )
     expect(p.style.display).toBe('block')
+    expect(instance.getContent()).toBe('x')
 
     instance.destroy()
     press({ key: '/', ctrlKey: true }) // detached: no leak, no throw
+  })
+})
+
+describe('shortcut table vs the CM6 keymaps', () => {
+  const noop = (): undefined => undefined
+  const wn = worldnotesKeymap({ blocksOf: () => [], onLinkField: noop, onSave: noop })
+  const editorKeys = new Set([...wn, ...baseKeymap].map((b) => b.key))
+  const tableKeys = new Set((tablePlugin.keymap ?? []).map((b) => b.key))
+
+  it('every documented key is bound (table rows by the table plugin)', () => {
+    for (const row of SHORTCUT_BINDINGS) {
+      const bound = row.group === 'Tables' ? tableKeys : editorKeys
+      for (const key of row.bindings) expect(bound.has(key), `${row.keys} → ${key}`).toBe(true)
+    }
+  })
+
+  it('every worldnotes binding is documented', () => {
+    const documented = new Set(SHORTCUT_BINDINGS.flatMap((row) => row.bindings))
+    for (const b of wn) expect(documented.has(b.key!), b.key).toBe(true)
   })
 })
