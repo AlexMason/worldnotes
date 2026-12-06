@@ -39,6 +39,33 @@ describe('loadConfig', () => {
     expect(config.env.MEDIA_MAX_BYTES).toBe(2_097_152)
   })
 
+  it('PUBLIC_URL is off by default and normalizes to an origin', () => {
+    expect(loadConfig(baseEnv()).publicUrl).toBeNull()
+    expect(loadConfig(baseEnv({ PUBLIC_URL: 'https://Notes.Example/' })).publicUrl).toBe(
+      'https://notes.example',
+    )
+    expect(loadConfig(baseEnv({ PUBLIC_URL: 'http://localhost:3000' })).publicUrl).toBe(
+      'http://localhost:3000',
+    )
+  })
+
+  it('PUBLIC_URL must be a bare http(s) origin, https in production', () => {
+    for (const bad of [
+      'https://notes.example/wiki',
+      'https://notes.example/?a=1',
+      'ftp://x.example',
+    ]) {
+      expect(() => loadConfig(baseEnv({ PUBLIC_URL: bad })), bad).toThrow(/PUBLIC_URL/)
+    }
+    expect(() =>
+      loadConfig(baseEnv({ NODE_ENV: 'production', PUBLIC_URL: 'http://notes.example' })),
+    ).toThrow(/https/)
+    expect(
+      loadConfig(baseEnv({ NODE_ENV: 'production', PUBLIC_URL: 'https://notes.example' }))
+        .publicUrl,
+    ).toBe('https://notes.example')
+  })
+
   it('accepts a complete OIDC configuration', () => {
     const config = loadConfig(baseEnv())
     expect(config.oidc).toEqual({

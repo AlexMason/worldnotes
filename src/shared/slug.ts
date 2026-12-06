@@ -20,6 +20,8 @@ export const RESERVED_FIRST_SEGMENTS: readonly string[] = [
   'media',
   'all',
   'admin',
+  'oauth',
+  'mcp',
 ]
 
 const SEGMENT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
