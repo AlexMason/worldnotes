@@ -106,6 +106,7 @@ export interface OAuthRepository {
 
   // ── Grants ──
   getGrant(clientId: string, userSub: string): Promise<OAuthGrant | null>
+  getGrantById(id: number): Promise<OAuthGrant | null>
   /** Create the grant or widen it to the union of its scopes and `scopes`. */
   upsertGrant(clientId: string, userSub: string, scopes: readonly string[]): Promise<OAuthGrant>
   /** Every grant with its client's name, newest first. */

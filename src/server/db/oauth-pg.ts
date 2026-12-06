@@ -241,6 +241,11 @@ export function createPgOAuthRepository(pool: SqlPool): OAuthRepository {
       return res.rows[0] ? toGrant(res.rows[0] as GrantRow) : null
     },
 
+    async getGrantById(id) {
+      const res = await pool.query('SELECT * FROM oauth_grants WHERE id = $1', [id])
+      return res.rows[0] ? toGrant(res.rows[0] as GrantRow) : null
+    },
+
     async upsertGrant(clientId, userSub, scopes) {
       const res = await pool.query(
         `INSERT INTO oauth_grants (client_id, user_sub, scopes)

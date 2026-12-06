@@ -12,6 +12,7 @@ import { backfillTitles } from './db/title-backfill'
 import { backfillLinks } from './db/link-backfill'
 import { createPgPagesRepository } from './db/pages-pg'
 import { createPgSettingsRepository } from './db/settings-pg'
+import { createPgOAuthRepository } from './db/oauth-pg'
 import { createPgMediaRepository } from './db/media-pg'
 import { createPgUsersRepository } from './db/users-pg'
 import { createPgThemesRepository } from './db/themes-pg'
@@ -41,6 +42,7 @@ async function main(): Promise<void> {
     settings: createPgSettingsRepository(pool),
     media: createPgMediaRepository(pool),
     themes: createPgThemesRepository(pool),
+    oauth: createPgOAuthRepository(pool),
     users: createPgUsersRepository(pool, {
       bootstrapAdminSubs: config.bootstrapAdminSubs,
       defaultRole: config.defaultRole,

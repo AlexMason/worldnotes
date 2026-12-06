@@ -37,8 +37,15 @@ import type { OidcRelyingParty } from './auth/oidc'
 import fastifyStatic from '@fastify/static'
 import fastifyMultipart from '@fastify/multipart'
 import { existsSync, readFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
+import type { OAuthRepository } from './oauth/repository'
+import { createMemoryOAuthRepository } from './db/oauth-memory'
+import { createCimdFetcher, type CimdFetcher } from './oauth/cimd'
+import { oauthEndpoints } from './oauth/config'
+import { registerCors } from './oauth/cors'
+import { registerFormBody } from './oauth/form-body'
+import { registerOAuthServer } from './routes/oauth-as'
 
 /**
  * URL of the client entry script, versioned by its CONTENT. The entry keeps a
@@ -78,6 +85,12 @@ export interface AppDeps {
   users?: UsersRepository | null
   /** Fastify logger; omitted = silent (tests). Bootstrap passes real config. */
   logger?: FastifyServerOptions['logger']
+  /** OAuth server store (used when config.publicUrl is set); memory in tests. */
+  oauth?: OAuthRepository
+  /** CIMD metadata fetcher; tests inject one without network access. */
+  cimd?: CimdFetcher
+  /** Clock for OAuth expiry decisions; tests inject a controllable one. */
+  now?: () => number
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
@@ -244,6 +257,29 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     photoMaxBytes: deps.config.env.PHOTO_MAX_BYTES,
   })
   await registerPwaRoutes(app, { settings: settingsService })
+
+  // OAuth 2 authorization server (and, later in this file, the token API and
+  // MCP server it protects): only with a configured public origin.
+  const publicUrl = deps.config.publicUrl
+  if (publicUrl !== null) {
+    const endpoints = oauthEndpoints(publicUrl)
+    registerFormBody(app)
+    registerCors(app, ['/.well-known/oauth-authorization-server', '/oauth/token', '/oauth/revoke'])
+    await registerOAuthServer(app, {
+      endpoints,
+      oauth: deps.oauth ?? createMemoryOAuthRepository(),
+      cimd: deps.cimd ?? createCimdFetcher(),
+      // Consent forms are sealed like sessions; auth-disabled dev mode may run
+      // without session secrets, so it gets a per-process one.
+      consentSecrets:
+        deps.config.sessionSecrets.length > 0
+          ? deps.config.sessionSecrets
+          : [randomBytes(32).toString('hex')],
+      getSettings: () => settingsService.get(),
+      authDisabled: deps.config.authDisabled,
+      now: deps.now ?? Date.now,
+    })
+  }
 
   await registerPageApiRoutes(app, {
     pages: deps.pages,

@@ -129,6 +129,8 @@ export function describeOAuthContract(
       const g = await r.upsertGrant('c2', 'user-1', ['pages:write'])
       const widened = await r.upsertGrant('c2', 'user-1', ['pages:read', 'pages:write'])
       expect(widened.id).toBe(g.id)
+      expect(await r.getGrantById(g.id)).toMatchObject({ clientId: 'c2', userSub: 'user-1' })
+      expect(await r.getGrantById(g.id + 1000)).toBeNull()
       expect(widened.scopes).toEqual(['pages:read', 'pages:write'])
       expect(await r.getGrant('c2', 'user-1')).toMatchObject({
         scopes: ['pages:read', 'pages:write'],

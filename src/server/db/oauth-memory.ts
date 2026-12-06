@@ -134,6 +134,11 @@ export function createMemoryOAuthRepository(now: () => number = Date.now): OAuth
       return null
     },
 
+    async getGrantById(id) {
+      const g = grants.get(id)
+      return g ? { ...g, scopes: [...g.scopes] } : null
+    },
+
     async upsertGrant(clientId, userSub, scopes) {
       for (const g of grants.values()) {
         if (g.clientId === clientId && g.userSub === userSub) {
