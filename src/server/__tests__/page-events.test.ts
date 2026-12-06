@@ -1,7 +1,7 @@
 // ─── /api/page-events over a real socket (inject cannot observe a stream) ────
 
-import { describe, it, expect, afterEach } from 'vitest'
-import Fastify, { type FastifyInstance } from 'fastify'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import { usersFixture } from './helpers/users-fixture'
 import { loadConfig, type ServerConfig } from '../config'
 import { buildApp } from '../app'
@@ -218,7 +218,11 @@ describe('page-events route (bare app)', () => {
     app = null
   })
 
-  async function bare(opts: { maxStreams?: number; heartbeatMs?: number }) {
+  async function bare(opts: {
+    maxStreams?: number
+    heartbeatMs?: number
+    onRequest?: (req: FastifyRequest) => Promise<void>
+  }) {
     const pages = createMemoryPagesRepository()
     const hub = createLiveHub({ pages, maxStreams: opts.maxStreams })
     // Close the client's pooled keep-alive sockets too, or close() idles ~4 s.
@@ -227,21 +231,51 @@ describe('page-events route (bare app)', () => {
       hub.closeAll()
       done()
     })
+    if (opts.onRequest) app.addHook('onRequest', opts.onRequest)
     await registerPageEventRoutes(app, {
       hub,
       getSettings: () => ({ requireLogin: false }) as AppSettings,
       heartbeatMs: opts.heartbeatMs,
     })
     const base = await app.listen({ port: 0, host: '127.0.0.1' })
-    return async (query: string) => {
+    const open = async (query: string) => {
       const s = await openStream(base, query)
       streams.push(s)
       return s
     }
+    return { open, hub, base }
   }
 
+  it('releases the slot of a client that left while the request sat in async hooks', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    let socketClosed!: Promise<void>
+    let entered!: () => void
+    const inHook = new Promise<void>((r) => (entered = r))
+    const { hub, base } = await bare({
+      // Stands in for the session/role lookup (users.ensure hits the DB).
+      onRequest: async (req) => {
+        socketClosed = new Promise((r) => req.raw.socket.once('close', () => r()))
+        entered()
+        await gate
+      },
+    })
+    const subscribe = vi.spyOn(hub, 'subscribe')
+    const abort = new AbortController()
+    const pending = fetch(`${base}/api/page-events?slug=a`, { signal: abort.signal }).catch(
+      () => null,
+    )
+    await inHook
+    abort.abort()
+    await socketClosed
+    release()
+    await pending
+    await vi.waitFor(() => expect(subscribe).toHaveBeenCalledOnce())
+    expect(hub.size).toBe(0)
+  })
+
   it('answers 503 once the hub is full, and admits again after a stream closes', async () => {
-    const open = await bare({ maxStreams: 1 })
+    const { open } = await bare({ maxStreams: 1 })
     const first = await open('slug=a')
     await first.next()
     const refused = await open('slug=b')
@@ -255,7 +289,7 @@ describe('page-events route (bare app)', () => {
   })
 
   it('sends heartbeat comments', async () => {
-    const open = await bare({ heartbeatMs: 5 })
+    const { open } = await bare({ heartbeatMs: 5 })
     const s = await open('slug=a')
     await s.ping()
   })

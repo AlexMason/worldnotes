@@ -72,10 +72,15 @@ export async function registerPageEventRoutes(
       })
       write('retry: 5000\n\n')
       const heartbeat = setInterval(() => write(': ping\n\n'), heartbeatMs)
-      res.on('close', () => {
+      const release = (): void => {
         clearInterval(heartbeat)
         unsubscribe()
-      })
+      }
+      res.on('close', release)
+      // A client that left while the request sat in async hooks (session /
+      // role lookup) closed the socket BEFORE this listener existed: its
+      // 'close' already fired, so release now or the slot leaks forever.
+      if (res.destroyed || req.raw.destroyed || req.raw.socket.destroyed) release()
     },
   )
 }
