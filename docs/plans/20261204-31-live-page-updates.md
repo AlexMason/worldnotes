@@ -8,7 +8,7 @@ created: 2026-12-04
 mode: automated
 manual_review: deployed
 workspace: in-place
-pr: ""
+pr: "https://github.com/AlexMason/worldnotes/pull/32"
 ---
 
 # Live-update open pages when the page is saved elsewhere
