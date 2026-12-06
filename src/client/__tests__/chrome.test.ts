@@ -111,6 +111,26 @@ describe('createStoreEvents', () => {
     expect(notify).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'wn-conflict-done' }))
   })
 
+  it('a later conflict replaces the toast, so "Load theirs" loads the newest snapshot', () => {
+    // Real notify semantics: an id still on screen is ignored until dismissed.
+    const shown = new Map<string, ToastOptions>()
+    const notify = vi.fn((options: ToastOptions) => {
+      if (!shown.has(options.id!)) shown.set(options.id!, options)
+      return options.id!
+    })
+    const dismiss = vi.fn((id: string) => void shown.delete(id))
+    const loadServer = vi.fn()
+    const events = createStoreEvents(() => ({ notify, dismiss }), {
+      onSaved: vi.fn(),
+      loadServer,
+    })
+    events.onConflict('home', { slug: 'home', title: 'Home', content: 'v2', version: 2 })
+    const newest = { slug: 'home', title: 'Home', content: 'v3', version: 3 }
+    events.onConflict('home', newest)
+    shown.get('wn-conflict')!.action!.onClick()
+    expect(loadServer).toHaveBeenCalledExactlyOnceWith(newest)
+  })
+
   it('drops events that fire before a host exists', () => {
     const onSaved = vi.fn()
     const events = createStoreEvents(() => null, { onSaved, loadServer: vi.fn() })

@@ -101,6 +101,8 @@ async function main(): Promise<void> {
     loadServer: (server) => {
       store.adopt(server)
       instance?.setContent(server.content)
+      // A newer remote save may have landed since this snapshot.
+      live.recheck()
     },
   })
   const store = createApiPageStore(

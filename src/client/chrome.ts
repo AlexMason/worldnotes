@@ -165,6 +165,9 @@ export function createStoreEvents(
     onConflict(_page, server) {
       const ui = host()
       if (!ui) return
+      // Replace, never keep: notify() ignores an id still on screen, and a
+      // stale toast's "Load theirs" would load an older server version.
+      ui.dismiss('wn-conflict')
       if (!server) {
         ui.notify({
           id: 'wn-conflict',
