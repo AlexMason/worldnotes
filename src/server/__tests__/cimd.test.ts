@@ -1,7 +1,10 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { createServer, request as httpRequest, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import {
   cacheLifetime,
   createCimdFetcher,
+  createHttpsTransport,
   isPublicAddress,
   type CimdResponse,
   type ResolvedAddress,
@@ -145,5 +148,54 @@ describe('CIMD fetcher', () => {
     expect(isPublicAddress({ address: 'fe80::1', family: 6 })).toBe(false)
     expect(isPublicAddress({ address: '::ffff:93.184.216.34', family: 6 })).toBe(true)
     expect(isPublicAddress({ address: '100.64.0.1', family: 4 })).toBe(false)
+  })
+})
+
+// The real transport over plain HTTP (the `request` function is the only
+// difference from production): the deadline, the size cap and the pinning.
+describe('CIMD transport', () => {
+  let server: Server
+  let port: number
+  const LOCAL: ResolvedAddress = { address: '127.0.0.1', family: 4 }
+  const transport = createHttpsTransport({ request: httpRequest, timeoutMs: 300 })
+  // `.invalid` never resolves: reaching the server proves the connection is pinned.
+  const url = (path: string) => new URL(`http://metadata.invalid:${port}${path}`)
+
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      if (req.url === '/big') {
+        res.end('x'.repeat(6 * 1024))
+      } else if (req.url === '/drip') {
+        // Never idle for long, never finished: only a total deadline ends it.
+        res.write('{')
+        const timer = setInterval(() => res.write(' '), 20)
+        res.on('close', () => clearInterval(timer))
+      } else {
+        res.setHeader('cache-control', 'max-age=600')
+        res.end(JSON.stringify({ host: req.headers.host }))
+      }
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    port = (server.address() as AddressInfo).port
+  })
+  afterAll(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  it('connects to the checked address while naming the requested host', async () => {
+    expect(await transport(url('/doc'), LOCAL)).toEqual({
+      status: 200,
+      cacheControl: 'max-age=600',
+      body: JSON.stringify({ host: `metadata.invalid:${port}` }),
+    })
+  })
+
+  it('gives up on a body over 5 KiB', async () => {
+    await expect(transport(url('/big'), LOCAL)).rejects.toThrow('metadata document too large')
+  })
+
+  it('gives up at the deadline even while bytes keep arriving', async () => {
+    await expect(transport(url('/drip'), LOCAL)).rejects.toThrow('metadata fetch timed out')
   })
 })

@@ -9,13 +9,11 @@ import { z } from 'zod'
 import { requireRole, requireStrictOrigin } from '../auth/session'
 import type { OAuthClient, OAuthRepository } from '../oauth/repository'
 import { hashCredential, newClientId, newCredential } from '../oauth/tokens'
-import { isAcceptableRedirectUri } from '../oauth/cimd'
+import { MAX_REDIRECT_URIS, isAcceptableRedirectUri } from '../oauth/redirect-uris'
 
 export interface OAuthAdminApiDeps {
   oauth: OAuthRepository
 }
-
-const MAX_REDIRECT_URIS = 10
 
 const redirectUri = z
   .string()

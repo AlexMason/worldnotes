@@ -5,22 +5,25 @@
 // document). The URL is attacker-chosen, so the fetch is an SSRF surface:
 //
 // - https only, no credentials/fragment, a path is required;
-// - the host is resolved once and EVERY address must be public; the
-//   connection is pinned to the checked address (no DNS-rebinding window),
-//   while TLS still verifies the certificate for the hostname;
-// - no redirects, a 5 s deadline, at most 5 KiB of body;
+// - the host is resolved once (its own 2 s DNS timeout) and EVERY address
+//   must be public; the connection is pinned to the checked address (no
+//   DNS-rebinding window), while TLS still verifies the certificate for the
+//   hostname;
+// - no redirects, a 5 s total deadline, at most 5 KiB of body;
 // - the document must name exactly this URL as its client_id.
 
-import { lookup } from 'node:dns/promises'
-import { request } from 'node:https'
+import type { ClientRequest, IncomingMessage } from 'node:http'
+import { Resolver } from 'node:dns/promises'
+import { request, type RequestOptions } from 'node:https'
 import { BlockList, isIP } from 'node:net'
+import { MAX_REDIRECT_URIS, isAcceptableRedirectUri } from './redirect-uris'
 
 const TIMEOUT_MS = 5_000
+const DNS_TIMEOUT_MS = 2_000
 const MAX_BYTES = 5 * 1024
 const MIN_CACHE_MS = 5 * 60_000
 const MAX_CACHE_MS = 24 * 3_600_000
 const MAX_NAME_LENGTH = 100
-const MAX_REDIRECT_URIS = 10
 
 export interface CimdDocument {
   clientId: string
@@ -94,56 +97,92 @@ export function isPublicAddress({ address, family }: ResolvedAddress): boolean {
   return !NON_PUBLIC.check(address, family === 4 ? 'ipv4' : 'ipv6')
 }
 
+/**
+ * A and AAAA records through c-ares rather than getaddrinfo: the lookup has
+ * its own timeout, and a slow name server holds no libuv pool thread (which
+ * file and crypto work share).
+ */
 async function resolveHost(hostname: string): Promise<ResolvedAddress[]> {
-  const found = await lookup(hostname, { all: true, verbatim: true })
-  return found.map((a) => ({ address: a.address, family: a.family === 6 ? 6 : 4 }))
+  const resolver = new Resolver({ timeout: DNS_TIMEOUT_MS, tries: 1 })
+  const [v4, v6] = await Promise.allSettled([
+    resolver.resolve4(hostname),
+    resolver.resolve6(hostname),
+  ])
+  const found: ResolvedAddress[] = [
+    ...(v4.status === 'fulfilled'
+      ? v4.value.map((address) => ({ address, family: 4 as const }))
+      : []),
+    ...(v6.status === 'fulfilled'
+      ? v6.value.map((address) => ({ address, family: 6 as const }))
+      : []),
+  ]
+  if (found.length === 0) throw new Error('no addresses')
+  return found
 }
 
-const httpsTransport: CimdTransport = (url, to) =>
-  // Executor form: the server's TS lib predates Promise.withResolvers.
-  new Promise<CimdResponse>((resolve, reject) => {
-    const req = request(
-      {
-        host: url.hostname,
-        servername: url.hostname,
-        port: url.port || 443,
-        path: url.pathname + url.search,
-        method: 'GET',
-        headers: { accept: 'application/json' },
-        // Pin the connection to the address that passed the public-IP check.
-        lookup: (_host, options, callback) => {
-          if ((options as { all?: boolean }).all) {
-            ;(callback as (err: null, addrs: { address: string; family: number }[]) => void)(null, [
-              { address: to.address, family: to.family },
-            ])
-          } else callback(null, to.address, to.family)
+/** The `https.request` shape the transport uses (tests pass `http.request`). */
+export type Requester = (
+  options: RequestOptions,
+  callback: (res: IncomingMessage) => void,
+) => ClientRequest
+
+export function createHttpsTransport(
+  opts: { request?: Requester; timeoutMs?: number } = {},
+): CimdTransport {
+  const send = opts.request ?? request
+  const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS
+  return (url, to) =>
+    // Executor form: the server's TS lib predates Promise.withResolvers.
+    new Promise<CimdResponse>((resolve, reject) => {
+      const req = send(
+        {
+          host: url.hostname,
+          servername: url.hostname,
+          port: url.port || 443,
+          path: url.pathname + url.search,
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          // Pin the connection to the address that passed the public-IP check.
+          lookup: (_host, options, callback) => {
+            if ((options as { all?: boolean }).all) {
+              ;(callback as (err: null, addrs: { address: string; family: number }[]) => void)(
+                null,
+                [{ address: to.address, family: to.family }],
+              )
+            } else callback(null, to.address, to.family)
+          },
         },
-      },
-      (res) => {
-        const chunks: Buffer[] = []
-        let size = 0
-        res.on('data', (chunk: Buffer) => {
-          size += chunk.length
-          if (size > MAX_BYTES) {
-            req.destroy(new Error('metadata document too large'))
-            return
-          }
-          chunks.push(chunk)
-        })
-        res.on('end', () =>
-          resolve({
-            status: res.statusCode ?? 0,
-            cacheControl: res.headers['cache-control'],
-            body: Buffer.concat(chunks).toString('utf8'),
-          }),
-        )
-        res.on('error', reject)
-      },
-    )
-    req.setTimeout(TIMEOUT_MS, () => req.destroy(new Error('metadata fetch timed out')))
-    req.on('error', reject)
-    req.end()
-  })
+        (res) => {
+          const chunks: Buffer[] = []
+          let size = 0
+          res.on('data', (chunk: Buffer) => {
+            size += chunk.length
+            if (size > MAX_BYTES) fail(new Error('metadata document too large'))
+            else chunks.push(chunk)
+          })
+          res.on('end', () => {
+            clearTimeout(deadline)
+            resolve({
+              status: res.statusCode ?? 0,
+              cacheControl: res.headers['cache-control'],
+              body: Buffer.concat(chunks).toString('utf8'),
+            })
+          })
+          res.on('error', fail)
+        },
+      )
+      // A deadline for the whole exchange: the socket's idle timeout alone
+      // would let a server that drips bytes hold the request for hours.
+      const deadline = setTimeout(() => fail(new Error('metadata fetch timed out')), timeoutMs)
+      function fail(err: Error) {
+        clearTimeout(deadline)
+        reject(err) // the first settlement wins; later calls are no-ops
+        req.destroy()
+      }
+      req.on('error', fail)
+      req.end()
+    })
+}
 
 /** Cache lifetime from Cache-Control: max-age clamped to [5 min, 24 h]. */
 export function cacheLifetime(cacheControl: string | undefined): number {
@@ -154,21 +193,6 @@ export function cacheLifetime(cacheControl: string | undefined): number {
   return Math.min(MAX_CACHE_MS, Math.max(MIN_CACHE_MS, ms))
 }
 
-/** A redirect URI a client may register: https, or http on a loopback host (native apps). */
-export function isAcceptableRedirectUri(raw: unknown): raw is string {
-  if (typeof raw !== 'string') return false
-  try {
-    const u = new URL(raw)
-    if (u.hash) return false
-    return (
-      u.protocol === 'https:' ||
-      (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))
-    )
-  } catch {
-    return false
-  }
-}
-
 /** Is `clientId` a CIMD client_id (as opposed to an admin-registered id)? */
 export function isCimdClientId(clientId: string): boolean {
   return clientId.startsWith('https://')
@@ -176,7 +200,7 @@ export function isCimdClientId(clientId: string): boolean {
 
 export function createCimdFetcher(deps: CimdDeps = {}): CimdFetcher {
   const resolve = deps.resolve ?? resolveHost
-  const transport = deps.transport ?? httpsTransport
+  const transport = deps.transport ?? createHttpsTransport()
 
   return async (clientId) => {
     let url: URL
