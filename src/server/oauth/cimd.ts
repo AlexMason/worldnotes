@@ -154,8 +154,8 @@ export function cacheLifetime(cacheControl: string | undefined): number {
   return Math.min(MAX_CACHE_MS, Math.max(MIN_CACHE_MS, ms))
 }
 
-/** https, or http on a loopback host (native apps). */
-function acceptableRedirect(raw: unknown): raw is string {
+/** A redirect URI a client may register: https, or http on a loopback host (native apps). */
+export function isAcceptableRedirectUri(raw: unknown): raw is string {
   if (typeof raw !== 'string') return false
   try {
     const u = new URL(raw)
@@ -239,7 +239,7 @@ export function createCimdFetcher(deps: CimdDeps = {}): CimdFetcher {
       !Array.isArray(redirects) ||
       redirects.length === 0 ||
       redirects.length > MAX_REDIRECT_URIS ||
-      !redirects.every(acceptableRedirect)
+      !redirects.every(isAcceptableRedirectUri)
     ) {
       return { ok: false, error: 'metadata redirect_uris must list https or loopback URLs' }
     }

@@ -490,7 +490,7 @@ Every case below is an automated test. `npm test` runs the memory-backed suites,
 - [x] 6. **Authorization server.** Add `oauth/cimd.ts`, `routes/oauth-as.ts` (metadata, authorize + consent, token with all three grants, revoke), CORS for the token, revoke and metadata endpoints, and registration in `app.ts` when `PUBLIC_URL` is set. Add the AS and CIMD test suites.
 - [x] 7. **Operations layer and HTTP API.** Add `pages/operations.ts`, `oauth/bearer.ts` (verify, challenges, protected-resource metadata) and `routes/api-v1.ts`, with CORS extended to `/api/v1`. Operations, bearer and API tests.
 - [x] 8. **MCP server.** Add the dependencies (decision 23) and `routes/mcp.ts` (tools over operations, scope challenges, protected-resource metadata, the client-credentials extension advertised). Add the parity test and the MCP e2e test (client credentials + auth code).
-- [ ] 9. **Admin UI.** Add `routes/oauth-admin-api.ts` and the clients and MCP-connections sections in `routes/admin.ts` with their scripts. Admin tests.
+- [x] 9. **Admin UI.** Add `routes/oauth-admin-api.ts` and the clients and MCP-connections sections in `routes/admin.ts` with their scripts. Admin tests.
 - [ ] 10. **Docs.** `docs/api.md` (OAuth/AS endpoints, `/api/v1`, `/mcp` tools, error table, hash preconditions, search semantics, new reserved segments, `PUBLIC_URL` in the env table), `docs/architecture.md` (PageService, operations layer, oauth modules, request flow), and `README`/`.env.example` (`PUBLIC_URL`).
 
 ## Risks & open questions

@@ -47,6 +47,7 @@ import { registerCors } from './oauth/cors'
 import { registerFormBody } from './oauth/form-body'
 import { registerOAuthServer } from './routes/oauth-as'
 import { registerApiV1Routes } from './routes/api-v1'
+import { registerOAuthAdminApiRoutes } from './routes/oauth-admin-api'
 import { createPageOperations } from './pages/operations'
 import { registerMcpRoutes } from './routes/mcp'
 
@@ -249,6 +250,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await registerThemesApiRoutes(app, { themes: themeService, settings: settingsService })
   await registerUsersApiRoutes(app, { users: usersRepo })
   const readerRender = createReaderRenderer(deps.pages, () => settingsService.get().homeSlug)
+  // OAuth (authorization server, token API, MCP server, admin of its clients):
+  // only with a configured public origin.
+  const publicUrl = deps.config.publicUrl
+  const oauthRepo = publicUrl === null ? null : (deps.oauth ?? createMemoryOAuthRepository())
   await registerAdminRoutes(app, {
     config: deps.config,
     settings: settingsService,
@@ -259,6 +264,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     cache,
     render: readerRender,
     themes: themeService,
+    oauth: oauthRepo,
   })
   await registerMediaRoutes(app, {
     media: mediaRepo,
@@ -268,12 +274,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   await registerPwaRoutes(app, { settings: settingsService })
 
-  // OAuth 2 authorization server and the resources it protects (the token
-  // API here, the MCP server next): only with a configured public origin.
-  const publicUrl = deps.config.publicUrl
-  if (publicUrl !== null) {
+  if (publicUrl !== null && oauthRepo !== null) {
     const endpoints = oauthEndpoints(publicUrl)
-    const oauth = deps.oauth ?? createMemoryOAuthRepository()
+    const oauth = oauthRepo
     const now = deps.now ?? Date.now
     registerFormBody(app)
     registerCors(app, [
@@ -308,6 +311,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const operations = createPageOperations({ pages: deps.pages, service: pageService })
     await registerApiV1Routes(app, { bearer, operations })
     await registerMcpRoutes(app, { bearer, operations, version: APP_VERSION })
+    await registerOAuthAdminApiRoutes(app, { oauth })
   }
 
   await registerPageApiRoutes(app, {
