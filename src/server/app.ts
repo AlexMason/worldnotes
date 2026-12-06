@@ -209,11 +209,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     },
   })
 
+  const pageService = createPageService({
+    pages: deps.pages,
+    getSettings: () => settingsService.get(),
+    updateSettings: (patch, by) => settingsService.update(patch, by),
+    onWrite: invalidate,
+  })
+
   await registerSettingsApiRoutes(app, {
     settings: settingsService,
     media: mediaRepo,
     themes: themeService,
     cache,
+    reindexHome: (previous, next) => pageService.reindexHome(previous, next),
   })
   await registerThemesApiRoutes(app, { themes: themeService, settings: settingsService })
   await registerUsersApiRoutes(app, { users: usersRepo })
@@ -237,12 +245,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   await registerPwaRoutes(app, { settings: settingsService })
 
-  const pageService = createPageService({
-    pages: deps.pages,
-    getSettings: () => settingsService.get(),
-    updateSettings: (patch, by) => settingsService.update(patch, by),
-    onWrite: invalidate,
-  })
   await registerPageApiRoutes(app, {
     pages: deps.pages,
     service: pageService,

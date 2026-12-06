@@ -399,6 +399,59 @@ describe('pages API', () => {
     })
   })
 
+  describe('link index', () => {
+    it('create and save keep the page’s outgoing links indexed', async () => {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/api/pages',
+        headers: { cookie: auth },
+        payload: { slug: 'lore/gods', content: '# Gods\n\n[[zeus]] and [[/lore/titans]]' },
+      })
+      expect(created.statusCode).toBe(201)
+      expect(await repo.outgoingLinks('lore/gods')).toEqual([
+        { slug: 'lore/gods/zeus', exists: false },
+        { slug: 'lore/titans', exists: false },
+      ])
+
+      const saved = await app.inject({
+        method: 'PUT',
+        url: '/api/pages/lore/gods',
+        headers: { cookie: auth, 'if-match': '"1"' },
+        payload: { content: '# Gods\n\nonly [[/lore/titans]]' },
+      })
+      expect(saved.statusCode).toBe(200)
+      expect(await repo.outgoingLinks('lore/gods')).toEqual([
+        { slug: 'lore/titans', exists: false },
+      ])
+    })
+
+    it('a home page change re-indexes the old and the new home page', async () => {
+      const put = (slug: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/api/pages',
+          headers: { cookie: auth },
+          payload: { slug, content: 'see [[child]]' },
+        })
+      await put('alpha')
+      await put('beta')
+      const setHome = (homeSlug: string | null) =>
+        app.inject({
+          method: 'PUT',
+          url: '/api/settings',
+          headers: { cookie: auth },
+          payload: { homeSlug },
+        })
+
+      expect((await setHome('alpha')).statusCode).toBe(200)
+      expect(await repo.outgoingLinks('alpha')).toEqual([{ slug: 'child', exists: false }])
+
+      expect((await setHome('beta')).statusCode).toBe(200)
+      expect(await repo.outgoingLinks('alpha')).toEqual([{ slug: 'alpha/child', exists: false }])
+      expect(await repo.outgoingLinks('beta')).toEqual([{ slug: 'child', exists: false }])
+    })
+  })
+
   it('healthz still serves', async () => {
     const res = await app.inject({ method: 'GET', url: '/healthz' })
     expect(res.statusCode).toBe(200)

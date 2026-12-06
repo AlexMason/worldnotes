@@ -24,6 +24,8 @@ export interface SettingsApiDeps {
   /** Rendered HTML depends on which page is home (its relative wiki links
    *  resolve from the root), so a home change clears it. */
   cache: Pick<RenderCache, 'clear'>
+  /** The same rule changes the old and new home page's indexed links. */
+  reindexHome: (previous: string | null, next: string | null) => Promise<void>
 }
 
 export async function registerSettingsApiRoutes(
@@ -134,6 +136,13 @@ export async function registerSettingsApiRoutes(
           { from: previous.homeSlug, to: next.homeSlug },
           'home page changed; render cache cleared',
         )
+        // Best-effort: the settings write is already persisted; stale link
+        // rows only affect backlinks and heal on the page's next save.
+        try {
+          await deps.reindexHome(previous.homeSlug, next.homeSlug)
+        } catch (e) {
+          req.log.error({ err: e }, 'could not re-index home page links')
+        }
       }
 
       // Orphan cleanup: a replaced or cleared override's row can no longer be

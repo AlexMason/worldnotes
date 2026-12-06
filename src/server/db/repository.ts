@@ -40,6 +40,29 @@ export type DeleteResult =
   | { ok: false; reason: 'conflict'; current: PageState }
   | { ok: false; reason: 'missing' }
 
+/**
+ * A page write. `links` are the page's resolved outgoing internal link slugs
+ * (core `collectLinkSlugs`), stored in the link index in the same
+ * transaction as the row; absent means none.
+ */
+export interface PageWrite {
+  title: string
+  content: string
+  by?: string | null
+  links?: readonly string[]
+}
+
+export interface OutgoingLink {
+  slug: string
+  /** A page or an alias lives at `slug`. */
+  exists: boolean
+}
+
+export interface Backlink {
+  slug: string
+  title: string
+}
+
 /** One page row handed to the move's rewrite callback. */
 export interface MovePageRow {
   /** Slug before the move. */
@@ -63,6 +86,11 @@ export interface MoveInput {
   rewrite(row: MovePageRow, moved: ReadonlyMap<string, string>): string | null
   /** Title to store for a row the move writes (its slug after the move). */
   title(slug: string, content: string): string
+  /**
+   * Outgoing link slugs of a row the move writes (its slug and content after
+   * the move). Called after `rewrite` has seen every row.
+   */
+  links(slug: string, content: string): string[]
 }
 
 export type MoveResult =
@@ -105,30 +133,16 @@ export interface PagesRepository {
    */
   list(opts?: { query?: string; limit?: number; scope?: 'name' }): Promise<PageListItem[]>
   /** Insert-or-update with optimistic concurrency. */
-  put(
-    slug: string,
-    data: { title: string; content: string; by?: string | null },
-  ): Promise<PageRecord>
+  put(slug: string, data: PageWrite): Promise<PageRecord>
   /** Update only if the page already exists AND version matches `ifMatch`. */
-  putIfMatch(
-    slug: string,
-    data: { title: string; content: string; by?: string | null },
-    ifMatch: number,
-  ): Promise<PutResult>
+  putIfMatch(slug: string, data: PageWrite, ifMatch: number): Promise<PutResult>
   /**
    * Update only if the page already exists AND its content hash is `hash`
    * (token API / MCP writes: the caller proves which content it edited).
    */
-  putIfHash(
-    slug: string,
-    data: { title: string; content: string; by?: string | null },
-    hash: string,
-  ): Promise<PutResult>
+  putIfHash(slug: string, data: PageWrite, hash: string): Promise<PutResult>
   /** Insert only; conflict when the slug is taken. */
-  create(
-    slug: string,
-    data: { title: string; content: string; by?: string | null },
-  ): Promise<CreateResult>
+  create(slug: string, data: PageWrite): Promise<CreateResult>
   /**
    * Delete only if the page exists AND its version matches `ifMatch`.
    * Guards the blank-save delete path: a stale client must never destroy
@@ -140,5 +154,14 @@ export interface PagesRepository {
   deleteIfHash(slug: string, hash: string): Promise<DeleteResult>
   /** Unconditional removal (manual delete route). @returns true when a row was deleted. */
   delete(slug: string): Promise<boolean>
+  /** Outgoing internal links of page `slug` (exact slug), ordered by slug. */
+  outgoingLinks(slug: string): Promise<OutgoingLink[]>
+  /**
+   * Pages linking to page `slug` — to its slug or to any former slug (alias)
+   * of it — ordered by slug.
+   */
+  backlinks(slug: string): Promise<Backlink[]>
+  /** Replace the stored links of existing pages (missing slugs are skipped). */
+  relinkPages(entries: readonly { slug: string; links: readonly string[] }[]): Promise<void>
   destroy(): Promise<void>
 }

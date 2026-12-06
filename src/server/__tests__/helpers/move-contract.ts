@@ -8,6 +8,7 @@ import { rewriteLinks } from '../../../core/link-rewrite'
 import { defaultPlugins } from '../../../core/plugins/defaults'
 import { validateSlug, wikiLinkBase } from '../../../shared/slug'
 import { pageTitle } from '../../../core/page-title'
+import { pageLinks } from '../../pages/page-links'
 
 export function moveInput(from: string, to: string): MoveInput {
   return {
@@ -27,6 +28,7 @@ export function moveInput(from: string, to: string): MoveInput {
       return content === row.content ? null : content
     },
     title: (slug, content) => pageTitle(content, slug),
+    links: (slug, content) => pageLinks(slug, content, null),
   }
 }
 

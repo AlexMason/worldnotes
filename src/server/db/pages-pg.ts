@@ -1,13 +1,17 @@
 // ─── Postgres PagesRepository ────────────────────────────────────────────────
 
+import type { PoolClient } from 'pg'
 import type { SqlPool } from './pool'
 import type {
+  Backlink,
   CreateResult,
   DeleteResult,
   MoveResult,
+  OutgoingLink,
   PageListItem,
   PageRecord,
   PageState,
+  PageWrite,
   PagesRepository,
   PutResult,
 } from './repository'
@@ -50,6 +54,55 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
     return (res.rows[0] as { slug: string } | undefined)?.slug ?? null
   }
 
+  /** Run `fn` in one transaction on one connection. */
+  async function inTx<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const result = await fn(client)
+      await client.query('COMMIT')
+      return result
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined)
+      throw e
+    } finally {
+      client.release()
+    }
+  }
+
+  /** Replace page `id`'s rows in the link index. */
+  async function replaceLinks(
+    client: PoolClient,
+    id: string,
+    links: readonly string[] = [],
+  ): Promise<void> {
+    await client.query('DELETE FROM page_links WHERE source_id = $1', [id])
+    if (links.length === 0) return
+    await client.query(
+      `INSERT INTO page_links (source_id, target_slug)
+       SELECT $1, t FROM unnest($2::text[]) AS t ON CONFLICT DO NOTHING`,
+      [id, [...new Set(links)]],
+    )
+  }
+
+  /**
+   * One page-row write (`sql` must `RETURNING id, ${RECORD_COLUMNS}`) plus its
+   * link rows, atomically. Null when the statement matched no row.
+   */
+  async function writeRow(
+    sql: string,
+    params: unknown[],
+    links: readonly string[] | undefined,
+  ): Promise<PageRecord | null> {
+    return inTx(async (client) => {
+      const res = await client.query(sql, params)
+      const row = res.rows[0] as (Row & { id: string }) | undefined
+      if (!row) return null
+      await replaceLinks(client, row.id, links)
+      return toRecord(row)
+    })
+  }
+
   /** The page's current state (for a failed conditional write), or null. */
   async function currentState(slug: string): Promise<PageState | null> {
     const res = await pool.query(
@@ -71,19 +124,20 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
   /** UPDATE guarded by `column = guard` (version or content hash). */
   async function putWhere(
     slug: string,
-    { title, content, by = null }: { title: string; content: string; by?: string | null },
+    { title, content, by = null, links }: PageWrite,
     column: 'version' | 'content_hash',
     guard: number | string,
   ): Promise<PutResult> {
-    const updated = await pool.query(
+    const record = await writeRow(
       `UPDATE pages
           SET title = $2, content = $3, content_hash = $4, version = version + 1,
               updated_at = now(), updated_by = $5
         WHERE slug = $1 AND ${column} = $6
-        RETURNING ${RECORD_COLUMNS}`,
+        RETURNING id, ${RECORD_COLUMNS}`,
       [slug, title, content, contentHash(content), by, guard],
+      links,
     )
-    if (updated.rows[0]) return { ok: true, record: toRecord(updated.rows[0]) }
+    if (record !== null) return { ok: true, record }
     const current = await currentState(slug)
     return current === null
       ? { ok: false, reason: 'missing' }
@@ -133,7 +187,7 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
 
     resolveAlias: (slug) => resolveAlias(slug),
 
-    async move({ from, to, by = null, validate, rewrite, title }): Promise<MoveResult> {
+    async move({ from, to, by = null, validate, rewrite, title, links }): Promise<MoveResult> {
       const client = await pool.connect()
       try {
         await client.query('BEGIN')
@@ -193,6 +247,9 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
         )
         const rows = candidates.rows as { id: string; slug: string; content: string }[]
         const updates = computeRowUpdates(rows, plan.moved, rewrite, title)
+        // Every row the move writes is re-linked: rewritten rows changed
+        // content, moved rows changed link base.
+        const idOf = new Map(rows.map((r) => [r.slug, r.id]))
         for (const u of updates) {
           await client.query(
             `UPDATE pages
@@ -209,6 +266,7 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
               by,
             ],
           )
+          await replaceLinks(client, idOf.get(u.oldSlug)!, links(u.newSlug, u.content))
         }
         await client.query('DELETE FROM page_aliases WHERE slug = ANY($1::text[])', [targets])
         await client.query(
@@ -260,8 +318,8 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
       })) as PageListItem[]
     },
 
-    async put(slug, { title, content, by = null }) {
-      const res = await pool.query(
+    async put(slug, { title, content, by = null, links }) {
+      const record = await writeRow(
         `INSERT INTO pages (slug, title, content, content_hash, version, updated_by)
          VALUES ($1, $2, $3, $4, 1, $5)
          ON CONFLICT (slug) DO UPDATE
@@ -271,25 +329,27 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
                 version = pages.version + 1,
                 updated_at = now(),
                 updated_by = EXCLUDED.updated_by
-         RETURNING ${RECORD_COLUMNS}`,
+         RETURNING id, ${RECORD_COLUMNS}`,
         [slug, title, content, contentHash(content), by],
+        links,
       )
-      return toRecord(res.rows[0])
+      return record!
     },
 
     putIfMatch: (slug, data, ifMatch) => putWhere(slug, data, 'version', ifMatch),
 
     putIfHash: (slug, data, hash) => putWhere(slug, data, 'content_hash', hash),
 
-    async create(slug, { title, content, by = null }): Promise<CreateResult> {
+    async create(slug, { title, content, by = null, links }): Promise<CreateResult> {
       try {
-        const res = await pool.query(
+        const record = await writeRow(
           `INSERT INTO pages (slug, title, content, content_hash, version, updated_by)
            VALUES ($1, $2, $3, $4, 1, $5)
-           RETURNING ${RECORD_COLUMNS}`,
+           RETURNING id, ${RECORD_COLUMNS}`,
           [slug, title, content, contentHash(content), by],
+          links,
         )
-        return { ok: true, record: toRecord(res.rows[0]) }
+        return { ok: true, record: record! }
       } catch (e) {
         if ((e as { code?: string }).code === '23505') {
           const current = await pool.query('SELECT version FROM pages WHERE slug = $1', [slug])
@@ -310,6 +370,46 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
     async delete(slug) {
       const res = await pool.query('DELETE FROM pages WHERE slug = $1', [slug])
       return (res.rowCount ?? 0) > 0
+    },
+
+    async outgoingLinks(slug): Promise<OutgoingLink[]> {
+      const res = await pool.query(
+        `SELECT l.target_slug AS slug,
+                EXISTS (SELECT 1 FROM pages t WHERE t.slug = l.target_slug)
+                  OR EXISTS (SELECT 1 FROM page_aliases a WHERE a.slug = l.target_slug) AS exists
+           FROM page_links l JOIN pages p ON p.id = l.source_id
+          WHERE p.slug = $1
+          ORDER BY l.target_slug COLLATE "C"`,
+        [slug],
+      )
+      return res.rows as OutgoingLink[]
+    },
+
+    async backlinks(slug): Promise<Backlink[]> {
+      const res = await pool.query(
+        `SELECT s.slug, s.title FROM pages s
+          WHERE EXISTS (
+                  SELECT 1 FROM page_links l
+                   WHERE l.source_id = s.id
+                     AND (l.target_slug = $1
+                          OR l.target_slug IN (SELECT a.slug FROM page_aliases a
+                                                 JOIN pages p ON p.id = a.page_id
+                                                WHERE p.slug = $1)))
+          ORDER BY s.slug COLLATE "C"`,
+        [slug],
+      )
+      return res.rows as Backlink[]
+    },
+
+    async relinkPages(entries) {
+      if (entries.length === 0) return
+      await inTx(async (client) => {
+        for (const { slug, links } of entries) {
+          const res = await client.query('SELECT id FROM pages WHERE slug = $1 FOR UPDATE', [slug])
+          const row = res.rows[0] as { id: string } | undefined
+          if (row) await replaceLinks(client, row.id, links)
+        }
+      })
     },
 
     async destroy() {

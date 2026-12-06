@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import type { PagesRepository } from '../../db/repository'
 import { contentHash } from '../../pages/content-hash'
 import { moveInput } from './move-contract'
+import { pageLinks } from '../../pages/page-links'
 
 export function describePagesContract(
   name: string,
@@ -105,6 +106,84 @@ export function describePagesContract(
       const linker = await r.get('ch/linker')
       expect(linker?.content).toBe('see [[/ch/moved]]')
       expect(linker?.contentHash).toBe(contentHash('see [[/ch/moved]]'))
+    })
+  })
+}
+
+export function describeLinkIndexContract(
+  name: string,
+  repo: () => PagesRepository,
+  reset: () => Promise<void> = async () => undefined,
+): void {
+  describe(`${name}: link index`, () => {
+    beforeEach(reset)
+
+    /** A write carrying the links the page service would compute. */
+    const write = (slug: string, content: string) => ({
+      title: slug,
+      content,
+      links: pageLinks(slug, content, null),
+    })
+
+    it('stores outgoing links on create and replaces them on every update', async () => {
+      const r = repo()
+      await r.put('li/b', write('li/b', 'b'))
+      await r.create('li/a', write('li/a', '[[/li/b]] [[/li/missing]] [x](/li/b)'))
+      expect(await r.outgoingLinks('li/a')).toEqual([
+        { slug: 'li/b', exists: true },
+        { slug: 'li/missing', exists: false },
+      ])
+      expect(await r.backlinks('li/b')).toEqual([{ slug: 'li/a', title: 'li/a' }])
+
+      const a = (await r.get('li/a'))!
+      await r.putIfHash('li/a', write('li/a', 'now [[/li/c]]'), a.contentHash)
+      expect(await r.outgoingLinks('li/a')).toEqual([{ slug: 'li/c', exists: false }])
+      expect(await r.backlinks('li/b')).toEqual([])
+      expect(await r.backlinks('li/c')).toEqual([{ slug: 'li/a', title: 'li/a' }])
+
+      const again = (await r.get('li/a'))!
+      await r.putIfMatch('li/a', write('li/a', 'no links'), again.version)
+      expect(await r.outgoingLinks('li/a')).toEqual([])
+    })
+
+    it('a deleted page leaves no backlinks; a page that does not exist has none', async () => {
+      const r = repo()
+      await r.put('li/t', write('li/t', 't'))
+      await r.put('li/s', write('li/s', '[[/li/t]]'))
+      expect(await r.delete('li/s')).toBe(true)
+      expect(await r.backlinks('li/t')).toEqual([])
+      expect(await r.outgoingLinks('li/s')).toEqual([])
+    })
+
+    it('a move re-indexes moved and rewritten rows; links to a former slug count as backlinks', async () => {
+      const r = repo()
+      await r.put('li/old', write('li/old', 'see [[kid]]'))
+      await r.put('li/old/kid', write('li/old/kid', 'kid'))
+      await r.put('li/linker', write('li/linker', '[[/li/old]]'))
+      expect(await r.outgoingLinks('li/old')).toEqual([{ slug: 'li/old/kid', exists: true }])
+
+      expect(await r.move(moveInput('li/old', 'li/new'))).toMatchObject({ ok: true })
+      // Relative link followed the moved page's new base.
+      expect(await r.outgoingLinks('li/new')).toEqual([{ slug: 'li/new/kid', exists: true }])
+      // The linker was rewritten and re-indexed.
+      expect(await r.outgoingLinks('li/linker')).toEqual([{ slug: 'li/new', exists: true }])
+      expect(await r.backlinks('li/new/kid')).toEqual([{ slug: 'li/new', title: 'New' }])
+
+      // Written after the move with the stale address: an alias is the page.
+      await r.put('li/stale', write('li/stale', '[[/li/old]]'))
+      expect(await r.outgoingLinks('li/stale')).toEqual([{ slug: 'li/old', exists: true }])
+      expect((await r.backlinks('li/new')).map((b) => b.slug)).toEqual(['li/linker', 'li/stale'])
+    })
+
+    it('relinkPages replaces links of existing pages and skips missing ones', async () => {
+      const r = repo()
+      await r.put('li/r', write('li/r', '[[/li/x]]'))
+      await r.relinkPages([
+        { slug: 'li/r', links: ['li/y', 'li/y'] },
+        { slug: 'li/ghost', links: ['li/z'] },
+      ])
+      expect(await r.outgoingLinks('li/r')).toEqual([{ slug: 'li/y', exists: false }])
+      expect(await r.backlinks('li/z')).toEqual([])
     })
   })
 }

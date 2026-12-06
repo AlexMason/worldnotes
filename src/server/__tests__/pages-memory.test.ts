@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { createMemoryPagesRepository } from '../db/pages-memory'
 import { describeMoveContract, moveInput } from './helpers/move-contract'
-import { describePagesContract } from './helpers/pages-contract'
+import { describeLinkIndexContract, describePagesContract } from './helpers/pages-contract'
 
 function page(
   slug: string,
@@ -151,3 +151,4 @@ describe('memory PagesRepository.titles', () => {
 
 describeMoveContract('memory PagesRepository', () => createMemoryPagesRepository())
 describePagesContract('memory PagesRepository', () => createMemoryPagesRepository())
+describeLinkIndexContract('memory PagesRepository', () => createMemoryPagesRepository())

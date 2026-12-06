@@ -14,6 +14,7 @@ import type {
   MoveInput,
   PageRecord,
   PageState,
+  PageWrite,
   PagesRepository,
   PutResult,
 } from '../db/repository'
@@ -23,6 +24,7 @@ import { isBlankContent } from '../../shared/content'
 import { pageTitle } from '../../core/page-title'
 import { rewriteLinks } from '../../core/link-rewrite'
 import { defaultPlugins } from '../../core/plugins/defaults'
+import { pageLinks } from './page-links'
 
 export const MAX_CONTENT_BYTES = 1_000_000 // 1 MB
 
@@ -123,6 +125,11 @@ export interface PageService {
   deleteUnconditional(slug: string): Promise<DeleteOutcome>
   /** Move `from` (and its subtree) to `to`; `to` folds like a wiki target. */
   move(from: string, to: string, actor: PageActor): Promise<MoveOutcome>
+  /**
+   * The home page's links resolve from the root, every other page's under
+   * itself: when `homeSlug` changes, re-index the old and the new home page.
+   */
+  reindexHome(previous: string | null, next: string | null): Promise<void>
 }
 
 export function contentTooLarge(content: string): boolean {
@@ -132,6 +139,8 @@ export function contentTooLarge(content: string): boolean {
 export function createPageService(deps: PageServiceDeps): PageService {
   const { pages } = deps
   const notify = (slug: string, change: PageWriteChange): void => deps.onWrite?.(slug, change)
+  const linksOf = (slug: string, content: string): string[] =>
+    pageLinks(slug, content, deps.getSettings().homeSlug)
 
   /** A write found no page: a former slug reports where it moved. */
   async function missingOrMoved(
@@ -148,13 +157,13 @@ export function createPageService(deps: PageServiceDeps): PageService {
     slug: string,
     content: string,
     actor: PageActor,
-    write: (data: { title: string; content: string; by: string | null }) => Promise<PutResult>,
+    write: (data: PageWrite) => Promise<PutResult>,
   ): Promise<ReplaceOutcome> {
     const title = pageTitle(content, slug)
     // The row this write replaces when the guard holds (a concurrent
     // delete-and-recreate can at worst cost one cache clear too many/few).
     const previous = await pages.get(slug)
-    const result = await write({ title, content, by: actor.by })
+    const result = await write({ title, content, by: actor.by, links: linksOf(slug, content) })
     if (result.ok === false) {
       if (result.reason === 'missing') return missingOrMoved(slug)
       return { ok: false, reason: 'conflict', current: result.current }
@@ -184,7 +193,12 @@ export function createPageService(deps: PageServiceDeps): PageService {
       const movedTo = await pages.resolveAlias(slug)
       if (movedTo !== null) return { ok: false, reason: 'moved', movedTo }
 
-      const result = await pages.create(slug, { title, content, by: actor.by })
+      const result = await pages.create(slug, {
+        title,
+        content,
+        by: actor.by,
+        links: linksOf(slug, content),
+      })
       if (!result.ok) return { ok: false, reason: 'exists', current: result.current }
       notify(slug, 'created')
       return { ok: true, record: result.record }
@@ -238,7 +252,7 @@ export function createPageService(deps: PageServiceDeps): PageService {
           const v = validateSlug(slug)
           return v.ok ? null : v.error
         },
-        rewrite: moveRewriter(() => deps.getSettings().homeSlug),
+        ...moveCallbacks(() => deps.getSettings().homeSlug),
         title: (slug, content) => pageTitle(content, slug),
       })
 
@@ -293,26 +307,42 @@ export function createPageService(deps: PageServiceDeps): PageService {
         ...(settingsError !== undefined ? { settingsError } : {}),
       }
     },
+
+    async reindexHome(previous, next) {
+      const entries: { slug: string; links: string[] }[] = []
+      for (const slug of new Set([previous, next])) {
+        if (slug === null) continue
+        const page = await pages.get(slug)
+        if (page) entries.push({ slug, links: pageLinks(slug, page.content, next) })
+      }
+      await pages.relinkPages(entries)
+    },
   }
 }
 
 /**
- * The move's per-page link rewrite: relative links resolve under each page's
- * link base before and after the move (the home page's base is the root, and
- * the home page itself may be moving). The home slug is read once, inside the
- * move transaction (first call), not when the request arrived.
+ * The move's per-page callbacks. `rewrite` rewrites links: relative links
+ * resolve under each page's link base before and after the move (the home
+ * page's base is the root, and the home page itself may be moving). `links`
+ * indexes each written row under its post-move base — it runs after
+ * `rewrite` has seen every row. The home slug is read once, inside the move
+ * transaction (first call), not when the request arrived.
  */
-function moveRewriter(getHomeSlug: () => string | null): MoveInput['rewrite'] {
+function moveCallbacks(getHomeSlug: () => string | null): Pick<MoveInput, 'rewrite' | 'links'> {
   let homeBefore: string | null | undefined
-  return (row, movedSlugs) => {
-    if (homeBefore === undefined) homeBefore = getHomeSlug()
-    const homeAfter = homeBefore === null ? null : (movedSlugs.get(homeBefore) ?? homeBefore)
-    const content = rewriteLinks(row.content, defaultPlugins, {
-      oldBase: wikiLinkBase(row.slug, homeBefore),
-      newBase: wikiLinkBase(row.newSlug, homeAfter),
-      moved: (slug) => movedSlugs.get(slug),
-    })
-    return content === row.content ? null : content
+  let homeAfter: string | null = null
+  return {
+    rewrite(row, movedSlugs) {
+      if (homeBefore === undefined) homeBefore = getHomeSlug()
+      homeAfter = homeBefore === null ? null : (movedSlugs.get(homeBefore) ?? homeBefore)
+      const content = rewriteLinks(row.content, defaultPlugins, {
+        oldBase: wikiLinkBase(row.slug, homeBefore),
+        newBase: wikiLinkBase(row.newSlug, homeAfter),
+        moved: (slug) => movedSlugs.get(slug),
+      })
+      return content === row.content ? null : content
+    },
+    links: (slug, content) => pageLinks(slug, content, homeAfter),
   }
 }
 

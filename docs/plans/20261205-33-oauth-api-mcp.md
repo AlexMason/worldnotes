@@ -484,7 +484,7 @@ Every case below is an automated test. `npm test` runs the memory-backed suites,
 
 - [x] 1. **PageService extraction.** Add `src/server/pages/page-service.ts`. Move the create, update, delete and move logic out of `routes/pages-api.ts` into it; the session routes become thin callers. No behavior change: the existing tests pass untouched.
 - [x] 2. **Content hash.** Add `migrations/008_content_hash.sql` and `pages/content-hash.ts`. `PageRecord.contentHash` is set by both repositories on every write (including moves). Add `putIfHash`/`deleteIfHash` and the `PageService` hash variants. Extract the contract suite `helpers/pages-contract.ts` with the hash cases.
-- [ ] 3. **Link index.** Add `009_page_links.sql`, link writes in both repositories (create, update, move with the `links` callback), `outgoingLinks`/`backlinks`/`relinkPages`, `db/link-backfill.ts` (run from `index.ts`), and `PageService.reindexHome` wired into `settings-api.ts`. Contract, backfill and home-change tests.
+- [x] 3. **Link index.** Add `009_page_links.sql`, link writes in both repositories (create, update, move with the `links` callback), `outgoingLinks`/`backlinks`/`relinkPages`, `db/link-backfill.ts` (run from `index.ts`), and `PageService.reindexHome` wired into `settings-api.ts`. Contract, backfill and home-change tests.
 - [ ] 4. **Fuzzy search.** Add `010_search.sql`, `search()`/`suggest()`/the new `list()` in both repositories (memory trigram port), and the contract search cases. `/search` gets ranking and snippets; `/api/pages?q=` gets ranking, the zod query validation (#22) and the malformed-escape 400. Update the search-pinning tests where the behavior is intentionally new.
 - [ ] 5. **OAuth storage and config.** Add `PUBLIC_URL` in `config.ts`; reserve `oauth`/`mcp` in `shared/slug.ts`; `011_oauth.sql` with its abort guard; `OAuthRepository` (pg + memory) with a contract suite; `oauth/tokens.ts`; `oauth/form-body.ts`.
 - [ ] 6. **Authorization server.** Add `oauth/cimd.ts`, `routes/oauth-as.ts` (metadata, authorize + consent, token with all three grants, revoke), CORS for the token, revoke and metadata endpoints, and registration in `app.ts` when `PUBLIC_URL` is set. Add the AS and CIMD test suites.
@@ -503,6 +503,10 @@ Every case below is an automated test. `npm test` runs the memory-backed suites,
 - *Accepted:* Changing the existing search behavior (ranking instead of newest-first) is user-visible on `/search` and in `/api/pages?q=` consumers. This is intended (issue).
 
 ## Implementation notes
+
+- 2026-12-06 (step 1, minor): the session PUT's version-guarded update and blank-save delete became one `PageService.saveIfVersion` (the editor's "blank save deletes" rule lives in one place) instead of separate update/delete methods.
+- 2026-12-06 (step 2, minor): the session API's `POST`/`PUT /api/pages*` response bodies (`{...record}`) now also carry `contentHash`, and its 409 `current` carries `contentHash`; additive fields, documented in step 10.
+- 2026-12-06 (step 3, minor): link extraction lives in a small `src/server/pages/page-links.ts` (`pageLinks(slug, content, homeSlug)`), shared by the page service, the move callbacks and `db/link-backfill.ts`. Slug ordering in pg link queries uses `COLLATE "C"` so both repositories sort identically.
 
 ## Review
 

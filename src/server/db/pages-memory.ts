@@ -4,11 +4,14 @@
 // exercise the real contract.
 
 import type {
+  Backlink,
   CreateResult,
   DeleteResult,
   MoveResult,
+  OutgoingLink,
   PageListItem,
   PageRecord,
+  PageWrite,
   PagesRepository,
   PutResult,
 } from './repository'
@@ -25,6 +28,8 @@ export function createMemoryPagesRepository(
   // Stable page identity (pages.id): survives moves, owns aliases.
   const ids = new Map<string, number>()
   const aliases = new Map<string, number>()
+  // Link index (page_links): page id → resolved outgoing link slugs.
+  const links = new Map<number, Set<string>>()
   let nextId = 1
 
   function slugOfId(id: number): string | null {
@@ -41,23 +46,25 @@ export function createMemoryPagesRepository(
     const id = ids.get(slug)
     if (!pages.delete(slug)) return false
     ids.delete(slug)
+    if (id !== undefined) links.delete(id)
     for (const [alias, pageId] of aliases) if (pageId === id) aliases.delete(alias)
     return true
   }
 
-  function snapshot(slug: string, title: string, content: string, by: string | null): PageRecord {
+  function snapshot(slug: string, data: PageWrite): PageRecord {
     const prev = pages.get(slug)
     const record: PageRecord = {
       slug,
-      title,
-      content,
-      contentHash: contentHash(content),
+      title: data.title,
+      content: data.content,
+      contentHash: contentHash(data.content),
       version: (prev?.version ?? 0) + 1,
       updatedAt: Date.now(),
-      updatedBy: by,
+      updatedBy: data.by ?? null,
     }
     if (!ids.has(slug)) ids.set(slug, nextId++)
     pages.set(slug, record)
+    links.set(ids.get(slug)!, new Set(data.links))
     return { ...record }
   }
 
@@ -110,7 +117,15 @@ export function createMemoryPagesRepository(
       return resolveAlias(slug)
     },
 
-    async move({ from, to, by = null, validate, rewrite, title }): Promise<MoveResult> {
+    async move({
+      from,
+      to,
+      by = null,
+      validate,
+      rewrite,
+      title,
+      links: linksOf,
+    }): Promise<MoveResult> {
       const subtree = [...pages.keys()]
         .filter((slug) => slug === from || slug.startsWith(`${from}/`))
         .sort()
@@ -153,6 +168,7 @@ export function createMemoryPagesRepository(
           updatedBy: by,
         })
         ids.set(u.newSlug, id)
+        links.set(id, new Set(linksOf(u.newSlug, u.content)))
       }
       for (const target of plan.moved.values()) aliases.delete(target)
       for (const [oldSlug, newSlug] of plan.moved) aliases.set(oldSlug, ids.get(newSlug)!)
@@ -179,26 +195,26 @@ export function createMemoryPagesRepository(
       return limit ? mapped.slice(0, limit) : mapped
     },
 
-    async put(slug, { title, content, by = null }) {
-      return snapshot(slug, title, content, by)
+    async put(slug, data) {
+      return snapshot(slug, data)
     },
 
-    async putIfMatch(slug, { title, content, by = null }, ifMatch): Promise<PutResult> {
+    async putIfMatch(slug, data, ifMatch): Promise<PutResult> {
       const check = guarded(slug, (p) => p.version === ifMatch)
       if (!check.ok) return check
-      return { ok: true, record: snapshot(slug, title, content, by) }
+      return { ok: true, record: snapshot(slug, data) }
     },
 
-    async putIfHash(slug, { title, content, by = null }, hash): Promise<PutResult> {
+    async putIfHash(slug, data, hash): Promise<PutResult> {
       const check = guarded(slug, (p) => p.contentHash === hash)
       if (!check.ok) return check
-      return { ok: true, record: snapshot(slug, title, content, by) }
+      return { ok: true, record: snapshot(slug, data) }
     },
 
-    async create(slug, { title, content, by = null }): Promise<CreateResult> {
+    async create(slug, data): Promise<CreateResult> {
       if (pages.has(slug))
         return { ok: false, reason: 'exists', current: { version: pages.get(slug)!.version } }
-      return { ok: true, record: snapshot(slug, title, content, by) }
+      return { ok: true, record: snapshot(slug, data) }
     },
 
     async deleteIfMatch(slug, ifMatch): Promise<DeleteResult> {
@@ -219,10 +235,39 @@ export function createMemoryPagesRepository(
       return remove(slug)
     },
 
+    async outgoingLinks(slug): Promise<OutgoingLink[]> {
+      const id = ids.get(slug)
+      const targets = id === undefined ? [] : [...(links.get(id) ?? [])]
+      return targets
+        .sort()
+        .map((target) => ({ slug: target, exists: pages.has(target) || aliases.has(target) }))
+    },
+
+    async backlinks(slug): Promise<Backlink[]> {
+      const id = ids.get(slug)
+      const names = new Set([slug])
+      for (const [alias, pageId] of aliases) if (id !== undefined && pageId === id) names.add(alias)
+      const found: Backlink[] = []
+      for (const [sourceId, targets] of links) {
+        if (![...targets].some((t) => names.has(t))) continue
+        const source = pages.get(slugOfId(sourceId)!)!
+        found.push({ slug: source.slug, title: source.title })
+      }
+      return found.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+    },
+
+    async relinkPages(entries) {
+      for (const { slug, links: targets } of entries) {
+        const id = ids.get(slug)
+        if (id !== undefined) links.set(id, new Set(targets))
+      }
+    },
+
     async destroy() {
       pages.clear()
       ids.clear()
       aliases.clear()
+      links.clear()
     },
 
     dump() {

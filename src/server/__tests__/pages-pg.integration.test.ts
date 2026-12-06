@@ -11,9 +11,10 @@ import { createPool } from '../db/pool'
 import { createPgPagesRepository } from '../db/pages-pg'
 import { createPgSettingsRepository } from '../db/settings-pg'
 import { backfillTitles, TITLE_BACKFILL_NAME } from '../db/title-backfill'
+import { backfillLinks, LINK_BACKFILL_NAME } from '../db/link-backfill'
 import { migrateWithRetry } from './helpers/migrate'
 import { describeMoveContract, moveInput } from './helpers/move-contract'
-import { describePagesContract } from './helpers/pages-contract'
+import { describeLinkIndexContract, describePagesContract } from './helpers/pages-contract'
 import { contentHash } from '../pages/content-hash'
 
 const url = process.env.WN_TEST_PG_URL
@@ -172,6 +173,36 @@ describe.skipIf(!url)('PagesRepository on Postgres', () => {
     expect(await backfillTitles(pool)).toBe(0)
     expect((await repo.get('bf/kept'))?.title).toBe('Stale')
   })
+
+  it('backfillLinks indexes existing pages once, home page links from the root', async () => {
+    const previousHome = await pool.query(`SELECT value FROM settings WHERE key = 'home_slug'`)
+    await pool.query('DELETE FROM schema_migrations WHERE name = $1', [LINK_BACKFILL_NAME])
+    await pool.query(
+      `INSERT INTO settings (key, value) VALUES ('home_slug', 'lb/home')
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+    )
+    try {
+      // Written without links: as if they predated the index.
+      await repo.put('lb/home', { title: 'H', content: '[[child]]' })
+      await repo.put('lb/page', { title: 'P', content: '[[child]] [x](/lb/home)' })
+
+      expect(await backfillLinks(pool)).toBeGreaterThanOrEqual(2)
+      expect(await repo.outgoingLinks('lb/home')).toEqual([{ slug: 'child', exists: false }])
+      expect(await repo.outgoingLinks('lb/page')).toEqual([
+        { slug: 'lb/home', exists: true },
+        { slug: 'lb/page/child', exists: false },
+      ])
+
+      // Recorded: a later boot never reruns it.
+      await repo.relinkPages([{ slug: 'lb/page', links: [] }])
+      expect(await backfillLinks(pool)).toBe(0)
+      expect(await repo.outgoingLinks('lb/page')).toEqual([])
+    } finally {
+      const value = (previousHome.rows[0] as { value: string } | undefined)?.value
+      if (value === undefined) await pool.query(`DELETE FROM settings WHERE key = 'home_slug'`)
+      else await pool.query(`UPDATE settings SET value = $1 WHERE key = 'home_slug'`, [value])
+    }
+  })
 })
 
 describe.skipIf(!url)('PagesRepository.move on Postgres', () => {
@@ -197,6 +228,14 @@ describe.skipIf(!url)('PagesRepository.move on Postgres', () => {
   )
 
   describePagesContract(
+    'pg PagesRepository',
+    () => repo,
+    async () => {
+      await pool.query('DELETE FROM pages WHERE slug <> $1', ['home'])
+    },
+  )
+
+  describeLinkIndexContract(
     'pg PagesRepository',
     () => repo,
     async () => {
