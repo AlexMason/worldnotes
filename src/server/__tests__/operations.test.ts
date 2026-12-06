@@ -17,15 +17,23 @@ describe('page operations', () => {
   let repo: ReturnType<typeof createMemoryPagesRepository>
   let ops: PageOperations
   const writes: string[] = []
+  const logged: string[] = []
+  let settingsWrite: () => Promise<unknown>
 
   beforeEach(() => {
     repo = createMemoryPagesRepository()
     writes.length = 0
+    logged.length = 0
+    settingsWrite = async () => undefined
     const service = createPageService({
       pages: repo,
-      getSettings: () => DEFAULT_SETTINGS,
-      updateSettings: async () => undefined,
+      getSettings: () => ({ ...DEFAULT_SETTINGS, homeSlug: 'home' }),
+      updateSettings: () => settingsWrite(),
       onWrite: (slug, change) => writes.push(`${change}:${slug}`),
+      log: {
+        info: (_obj: unknown, msg?: string) => void logged.push(`info:${msg}`),
+        error: (_obj: unknown, msg?: string) => void logged.push(`error:${msg}`),
+      } as never,
     })
     ops = createPageOperations({ pages: repo, service })
   })
@@ -116,6 +124,10 @@ describe('page operations', () => {
         ok: false,
         error: { code: 'invalid' },
       })
+      // The prefix is a slug like any other: surrounding slashes fold away.
+      const slashed = await ops.listPages(editor, { prefix: '/w/', depth: 1 })
+      if (slashed.ok) expect(slashed.value.pages.map((p) => p.slug)).toEqual(['w/a', 'w/b', 'w/c'])
+      else expect.unreachable(JSON.stringify(slashed.error))
     })
 
     it('searchPages returns plain-text snippets', async () => {
@@ -348,6 +360,18 @@ describe('page operations', () => {
         ok: false,
         error: { code: 'moved', movedTo: 'to' },
       })
+    })
+
+    it('a move is logged on every surface, and so is a setting that failed to follow it', async () => {
+      await create('home', 'x')
+      settingsWrite = async () => {
+        throw new Error('settings store down')
+      }
+      expect(await ops.movePage(editor, { from: 'home', to: 'start' })).toMatchObject({
+        ok: true,
+        value: { settings: [] },
+      })
+      expect(logged).toEqual(['error:settings did not follow page move', 'info:page moved'])
     })
   })
 })

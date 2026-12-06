@@ -238,6 +238,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     getSettings: () => settingsService.get(),
     updateSettings: (patch, by) => settingsService.update(patch, by),
     onWrite: invalidate,
+    log: app.log,
   })
 
   await registerSettingsApiRoutes(app, {

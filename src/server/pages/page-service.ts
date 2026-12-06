@@ -18,6 +18,7 @@ import type {
   PagesRepository,
   PutResult,
 } from '../db/repository'
+import type { FastifyBaseLogger } from 'fastify'
 import type { AppSettings, SettingsPatch } from '../settings'
 import { validateSlug, navTargetToSlug, wikiLinkBase } from '../../shared/slug'
 import { isBlankContent } from '../../shared/content'
@@ -51,6 +52,8 @@ export interface PageServiceDeps {
   updateSettings: (patch: SettingsPatch, by: string | null) => Promise<unknown>
   /** Called once per touched slug after every successful write. */
   onWrite?: (slug: string, change: PageWriteChange) => void
+  /** Moves are logged here, whichever surface made them. */
+  log: Pick<FastifyBaseLogger, 'info' | 'error'>
 }
 
 export type CreateOutcome =
@@ -85,10 +88,8 @@ export type MoveOutcome =
       ok: true
       moved: { from: string; to: string }[]
       rewritten: string[]
-      /** Settings fields that followed the move (empty if that write failed). */
+      /** Settings fields that followed the move (empty if that write failed, which is logged). */
       settings: string[]
-      /** Set when the settings write failed (the move itself committed). */
-      settingsError?: unknown
     }
   | { ok: false; reason: 'invalid'; error: string; slug?: string }
   | { ok: false; reason: 'not_found' | 'busy' }
@@ -290,22 +291,26 @@ export function createPageService(deps: PageServiceDeps): PageService {
       const relocated = new Map(result.moved.map(({ from: f, to: t }) => [f, t]))
       const patch = settingsPatchFor(deps.getSettings(), relocated)
       const settings = Object.keys(patch)
-      let settingsError: unknown
       if (settings.length > 0) {
         try {
           await deps.updateSettings(patch, actor.by)
         } catch (err) {
-          settingsError = err
+          deps.log.error({ err, from: from.slug, to: to.slug }, 'settings did not follow page move')
           settings.length = 0
         }
       }
-      return {
-        ok: true,
-        moved: result.moved,
-        rewritten: result.rewritten,
-        settings,
-        ...(settingsError !== undefined ? { settingsError } : {}),
-      }
+      deps.log.info(
+        {
+          from: from.slug,
+          to: to.slug,
+          by: actor.by,
+          moved: result.moved.length,
+          rewritten: result.rewritten.length,
+          settings,
+        },
+        'page moved',
+      )
+      return { ok: true, moved: result.moved, rewritten: result.rewritten, settings }
     },
 
     async reindexHome(previous, next) {

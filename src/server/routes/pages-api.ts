@@ -326,23 +326,6 @@ export async function registerPageApiRoutes(
       }
     }
 
-    if (result.settingsError !== undefined) {
-      req.log.error(
-        { err: result.settingsError, from: body.from, to: body.to },
-        'settings did not follow page move',
-      )
-    }
-    req.log.info(
-      {
-        from: body.from,
-        to: body.to,
-        by: actor.by,
-        moved: result.moved.length,
-        rewritten: result.rewritten.length,
-        settings: result.settings,
-      },
-      'page moved',
-    )
     return reply.send({
       moved: result.moved,
       rewritten: result.rewritten,
