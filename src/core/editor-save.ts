@@ -70,7 +70,15 @@ export function createEditorSave(deps: EditorSaveDeps): EditorSave {
     } finally {
       inflight.delete(run)
     }
-    if (ok) deps.onSave?.(target, content)
+    if (ok) {
+      // The save landed: a throwing callback must neither fail it nor escape
+      // the debounce timer as an unhandled rejection.
+      try {
+        deps.onSave?.(target, content)
+      } catch (e) {
+        console.error('worldnotes: onSave callback failed', e)
+      }
+    }
     return ok
   }
 

@@ -160,4 +160,15 @@ describe('createEditorSave', () => {
     await saver.saveNow('a')
     expect(saver.busy()).toBe(false)
   })
+
+  it('a throwing onSave neither fails the save nor escapes saveNow', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { saver, onSave, onError } = setup({ a: 'x' })
+    onSave.mockImplementation(() => {
+      throw new Error('callback bug')
+    })
+    await expect(saver.saveNow('a')).resolves.toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+    expect(error).toHaveBeenCalledOnce()
+  })
 })
