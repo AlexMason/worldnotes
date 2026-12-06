@@ -188,7 +188,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 
 ## Steps
 
-- [ ] 1. Add the in-process live hub `src/server/live.ts` with its unit tests.
+- [x] 1. Add the in-process live hub `src/server/live.ts` with its unit tests.
 - [ ] 2. Add `GET /api/page-events` (`src/server/routes/page-events.ts`), wire the hub into `app.ts` (`invalidate` → `notify`, `preClose` → `closeAll`), with integration tests over a real socket.
 - [ ] 3. Switch reader article HTML and `GET /api/pages/*` to `no-cache`, add the `GET /api/pages/*` 304 path, mix the version into the reader ETag; update and extend the route tests.
 - [ ] 4. Add the reader live script (`src/server/render/live-reader.ts`), embed it on reader article pages, with node assertions and happy-dom behavior tests.
@@ -207,6 +207,8 @@ Manual test steps (after deploy, `manual_review: deployed`):
 - *Accepted:* other editor sessions (pages visited earlier in the SPA) are refreshed only when shown again, via the connect-time state.
 
 ## Implementation notes
+
+- 2026-12-05 (minor): `LiveHub.subscribe` takes an optional third argument `close` — the hub has to end each stream itself for `closeAll` to close every stream as designed. `LiveHubDeps` also takes `maxStreams` (default `MAX_LIVE_STREAMS`), the injection point the Testing section asks for.
 
 ## Review
 
