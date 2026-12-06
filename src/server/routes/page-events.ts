@@ -57,6 +57,8 @@ export async function registerPageEventRoutes(
         () => res.end(),
       )
       if (unsubscribe === null) {
+        // Operators otherwise cannot tell why pages stopped live-updating.
+        req.log.warn({ streams: deps.hub.size }, 'live stream cap reached')
         return reply
           .code(503)
           .header('cache-control', 'no-store')
