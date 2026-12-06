@@ -3,7 +3,7 @@ issue: 33
 title: OAuth 2 API and MCP server for pages (parity), with fuzzy weighted search
 type: feature
 branch: feature/33-oauth-api-mcp
-status: in-review
+status: reviewed
 created: 2026-12-05
 mode: automated
 manual_review: local
@@ -562,3 +562,5 @@ Checks after the fixes: typecheck, lint, Prettier clean; `test:coverage` with Po
 Update from `main`: none needed (`origin/main` 1fcda47 is already an ancestor of the branch).
 
 Hand-over at: 416d120
+
+Sign-off: user, "file and merge" (2026-12-06). Manual step 2 (Claude Code against the local MCP server) could not be run locally; the authorization-code + PKCE and client-credentials MCP flows are covered end to end by `mcp-e2e.test.ts` with the SDK's own client, and the consent page was approved in a real browser during review.
