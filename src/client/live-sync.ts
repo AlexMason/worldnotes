@@ -61,11 +61,13 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
     }
     if (!warnedDeleted && deps.store.versionOf(page) !== null) {
       warnedDeleted = true
+      // Own id (an update toast still on screen must not swallow it) and
+      // not sticky: the page may come back, and nothing would clear it.
       editor.notify({
-        id: 'wn-live',
+        id: 'wn-live-deleted',
         message: 'This page was deleted elsewhere.',
         type: 'warning',
-        duration: 0,
+        duration: 6000,
       })
     }
   }

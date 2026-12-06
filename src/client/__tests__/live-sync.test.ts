@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { createLiveSync, type LiveSyncDeps } from '../live-sync'
 import type { PageSnapshotDto } from '../api-page-store'
 import type { LivePageState } from '../../shared/dto'
+import type { ToastOptions } from '../../core/types'
 
 class FakeEventSource {
   readonly listeners: ((e: { data: string }) => void)[] = []
@@ -37,7 +38,7 @@ function setup() {
     getContent: () => content,
     setContent: vi.fn((text: string) => (content = text)),
     isSaving: () => saving,
-    notify: vi.fn(() => 'id'),
+    notify: vi.fn((_options: ToastOptions) => 'id'),
   }
   const store = {
     versionOf: (page: string) => versions.get(page) ?? null,
@@ -174,6 +175,19 @@ describe('createLiveSync', () => {
       expect.objectContaining({ message: 'This page was deleted elsewhere.' }),
     )
     expect(t.editor.setContent).not.toHaveBeenCalled()
+  })
+
+  it('a delete right after an update still warns (its own toast id)', async () => {
+    const t = setup()
+    t.live.follow('a')
+    t.server.set('a', snap('a', 2, 'remote text'))
+    t.stream().emit({ version: 2 })
+    await settle()
+    t.stream().emit({ version: null })
+    await settle()
+    const ids = t.editor.notify.mock.calls.map(([options]) => options.id)
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
   })
 
   it('ignores states from a stream it no longer follows', async () => {
