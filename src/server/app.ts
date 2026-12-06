@@ -17,7 +17,8 @@ import { createThemeService } from './themes'
 import { registerSessions } from './auth/session'
 import { registerRoleResolver } from './auth/roles'
 import { registerAuthRoutes } from './auth/routes'
-import { registerPageApiRoutes, type PageWriteChange } from './routes/pages-api'
+import { registerPageApiRoutes } from './routes/pages-api'
+import { createPageService, type PageWriteChange } from './pages/page-service'
 import { registerSettingsApiRoutes } from './routes/settings-api'
 import { registerThemesApiRoutes } from './routes/themes-api'
 import { registerUsersApiRoutes } from './routes/users-api'
@@ -236,11 +237,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   await registerPwaRoutes(app, { settings: settingsService })
 
-  await registerPageApiRoutes(app, {
+  const pageService = createPageService({
     pages: deps.pages,
     getSettings: () => settingsService.get(),
     updateSettings: (patch, by) => settingsService.update(patch, by),
     onWrite: invalidate,
+  })
+  await registerPageApiRoutes(app, {
+    pages: deps.pages,
+    service: pageService,
+    getSettings: () => settingsService.get(),
   })
   await registerPageEventRoutes(app, { hub: live, getSettings: () => settingsService.get() })
 

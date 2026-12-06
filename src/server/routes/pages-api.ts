@@ -8,38 +8,28 @@
 // with a 301 and mutations with `409 {movedTo}` — never 404, which the edit
 // client would treat as "deleted underneath me" and recreate the old page.
 
-import type { FastifyInstance, FastifyReply } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { requireRole, requireSameOrigin } from '../auth/session'
 import { cacheControlFor, requireLoginJson } from '../auth/login-gate'
-import type { MoveInput, PagesRepository } from '../db/repository'
-import type { AppSettings, SettingsPatch } from '../settings'
-import { validateSlug, navTargetToSlug, wikiLinkBase } from '../../shared/slug'
-import { isBlankContent } from '../../shared/content'
-import { pageTitle } from '../../core/page-title'
-import { rewriteLinks } from '../../core/link-rewrite'
-import { defaultPlugins } from '../../core/plugins/defaults'
+import type { PagesRepository } from '../db/repository'
+import type { AppSettings } from '../settings'
+import { contentTooLarge, type PageActor, type PageService } from '../pages/page-service'
+import { validateSlug } from '../../shared/slug'
 
-const MAX_CONTENT_BYTES = 1_000_000 // 1 MB
 /** Slugs per /api/pages-exist or /api/page-titles request. */
 const MAX_BATCH_SLUGS = 100
 
-/** Settings that name a page by slug — they follow the page when it moves. */
-const PAGE_SLUG_SETTINGS = ['homeSlug', 'navSlug', 'notFoundSlug', 'forbiddenSlug'] as const
-
-export type PageWriteChange = 'created' | 'updated' | 'retitled' | 'deleted' | 'moved'
-
 export interface PageApiDeps {
+  /** Reads. */
   pages: PagesRepository
+  /** Every write goes through the page service. */
+  service: PageService
   /** Login-only gate reads the dynamic settings snapshot per request. */
   getSettings: () => AppSettings
-  /** Settings follow moved pages (home/nav/404/403 slugs). */
-  updateSettings: (patch: SettingsPatch, by: string | null) => Promise<unknown>
-  /** Bump when any write succeeds — SSR cache keys off this (step 8).
-   *  `change` says whether the write altered page EXISTENCE (created /
-   *  deleted / moved) — reader HTML of every page linking to it is then
-   *  stale — or the page's TITLE (retitled), which every descendant's
-   *  breadcrumb shows. */
-  onWrite?: (slug: string, change: PageWriteChange) => void
+}
+
+function actorOf(req: FastifyRequest): PageActor {
+  return { by: req.user?.sub ?? null }
 }
 
 function apiPagePath(slug: string): string {
@@ -70,13 +60,6 @@ export async function registerPageApiRoutes(
 
   function moved(reply: FastifyReply, movedTo: string): FastifyReply {
     return reply.code(409).send({ error: 'page moved', movedTo })
-  }
-
-  /** A write found no page: a former slug answers 409 movedTo, else 404. */
-  async function missingOrMoved(reply: FastifyReply, slug: string): Promise<FastifyReply> {
-    const movedTo = await deps.pages.resolveAlias(slug)
-    if (movedTo !== null) return moved(reply, movedTo)
-    return reply.code(404).send({ error: 'page not found' })
   }
 
   // ── Reads (public unless the instance is login-only) ─────────────────────────
@@ -214,28 +197,19 @@ export async function registerPageApiRoutes(
     if (!validated.ok) return reply.code(400).send({ error: validated.error })
 
     const content = typeof body.content === 'string' ? body.content : ''
-    // No-blank-pages invariant (route-level): a page comes into existence
-    // only when it first holds content — blank or absent content is refused.
-    if (isBlankContent(content)) {
-      return reply.code(400).send({ error: 'cannot create an empty page' })
+    const result = await deps.service.create(validated.slug, content, actorOf(req))
+    if (result.ok === false) {
+      switch (result.reason) {
+        case 'blank':
+          return reply.code(400).send({ error: 'cannot create an empty page' })
+        case 'too_large':
+          return reply.code(413).send({ error: 'content exceeds size limit' })
+        case 'moved':
+          return moved(reply, result.movedTo)
+        case 'exists':
+          return reply.code(409).send({ error: 'page exists', current: result.current })
+      }
     }
-    if (Buffer.byteLength(content, 'utf8') > MAX_CONTENT_BYTES) {
-      return reply.code(413).send({ error: 'content exceeds size limit' })
-    }
-    const title = pageTitle(content, validated.slug)
-
-    const movedTo = await deps.pages.resolveAlias(validated.slug)
-    if (movedTo !== null) return moved(reply, movedTo)
-
-    const result = await deps.pages.create(validated.slug, {
-      title,
-      content,
-      by: req.user?.sub ?? null,
-    })
-    if (!result.ok) {
-      return reply.code(409).send({ error: 'page exists', current: result.current })
-    }
-    deps.onWrite?.(validated.slug, 'created')
     return reply
       .code(201)
       .header('etag', etagOf(result.record.version))
@@ -251,7 +225,7 @@ export async function registerPageApiRoutes(
     if (typeof body.content !== 'string') {
       return reply.code(400).send({ error: 'content is required' })
     }
-    if (Buffer.byteLength(body.content, 'utf8') > MAX_CONTENT_BYTES) {
+    if (contentTooLarge(body.content)) {
       return reply.code(413).send({ error: 'content exceeds size limit' })
     }
 
@@ -260,41 +234,28 @@ export async function registerPageApiRoutes(
       return reply.code(428).send({ error: 'If-Match header with a version is required' })
     }
 
-    // Blank content means "all content deleted": the save REMOVES the page
-    // (version-guarded, so a stale client can never destroy newer content).
-    // A blank PUT never recreates.
-    if (isBlankContent(body.content)) {
-      const deleted = await deps.pages.deleteIfMatch(validated.slug, ifMatch)
-      if (deleted.ok === false) {
-        if (deleted.reason === 'missing') return missingOrMoved(reply, validated.slug)
-        return reply
-          .code(409)
-          .header('etag', etagOf(deleted.current.version))
-          .send({ error: 'version conflict', current: deleted.current })
-      }
-      deps.onWrite?.(validated.slug, 'deleted')
-      return reply.code(204).send()
-    }
-
-    const title = pageTitle(body.content, validated.slug)
-    // The row this save replaces when the If-Match holds (versions grow, so a
-    // successful putIfMatch replaced this snapshot; a concurrent
-    // delete-and-recreate can at worst cost one cache clear too many/few).
-    const previous = await deps.pages.get(validated.slug)
-
-    const result = await deps.pages.putIfMatch(
+    const result = await deps.service.saveIfVersion(
       validated.slug,
-      { title, content: body.content, by: req.user?.sub ?? null },
+      body.content,
       ifMatch,
+      actorOf(req),
     )
     if (result.ok === false) {
-      if (result.reason === 'missing') return missingOrMoved(reply, validated.slug)
-      return reply
-        .code(409)
-        .header('etag', etagOf(result.current.version))
-        .send({ error: 'version conflict', current: result.current })
+      switch (result.reason) {
+        case 'too_large':
+          return reply.code(413).send({ error: 'content exceeds size limit' })
+        case 'not_found':
+          return reply.code(404).send({ error: 'page not found' })
+        case 'moved':
+          return moved(reply, result.movedTo)
+        case 'conflict':
+          return reply
+            .code(409)
+            .header('etag', etagOf(result.current.version))
+            .send({ error: 'version conflict', current: result.current })
+      }
     }
-    deps.onWrite?.(validated.slug, previous?.title === title ? 'updated' : 'retitled')
+    if ('deleted' in result) return reply.code(204).send()
     return reply.header('etag', etagOf(result.record.version)).send({ ...result.record })
   })
 
@@ -302,9 +263,11 @@ export async function registerPageApiRoutes(
     const slug = (req.params as { '*': string })['*']
     const validated = validateSlug(slug)
     if (!validated.ok) return reply.code(400).send({ error: validated.error })
-    const removed = await deps.pages.delete(validated.slug)
-    if (!removed) return missingOrMoved(reply, validated.slug)
-    deps.onWrite?.(validated.slug, 'deleted')
+    const result = await deps.service.deleteUnconditional(validated.slug)
+    if (result.ok === false) {
+      if (result.reason === 'moved') return moved(reply, result.movedTo)
+      return reply.code(404).send({ error: 'page not found' })
+    }
     return reply.code(204).send()
   })
 
@@ -316,44 +279,27 @@ export async function registerPageApiRoutes(
     if (typeof body.from !== 'string' || typeof body.to !== 'string') {
       return reply.code(400).send({ error: 'from and to are required' })
     }
-    const from = validateSlug(body.from)
-    if (!from.ok) return reply.code(400).send({ error: from.error })
-    // The new address folds like a wiki-link target (`Clients/Acme Corp`).
-    const folded = navTargetToSlug(body.to)
-    const to = validateSlug(folded ?? body.to)
-    if (!to.ok) return reply.code(400).send({ error: to.error })
-    if (to.slug === from.slug) return reply.code(400).send({ error: 'already at that address' })
-    if (to.slug.startsWith(`${from.slug}/`)) {
-      return reply.code(400).send({ error: 'cannot move a page inside itself' })
-    }
-
-    const by = req.user?.sub ?? null
-    const result = await deps.pages.move({
-      from: from.slug,
-      to: to.slug,
-      by,
-      validate: (slug) => {
-        const v = validateSlug(slug)
-        return v.ok ? null : v.error
-      },
-      rewrite: moveRewriter(() => deps.getSettings().homeSlug),
-      title: (slug, content) => pageTitle(content, slug),
-    })
+    const actor = actorOf(req)
+    const result = await deps.service.move(body.from, body.to, actor)
 
     if (result.ok === false) {
       switch (result.reason) {
-        case 'missing':
+        case 'invalid':
+          return reply
+            .code(400)
+            .send(
+              result.slug === undefined
+                ? { error: result.error }
+                : { error: result.error, slug: result.slug },
+            )
+        case 'not_found':
           return reply.code(404).send({ error: 'page not found' })
         case 'moved':
-          return moved(reply, result.to)
+          return moved(reply, result.movedTo)
         case 'taken':
           return reply
             .code(409)
             .send({ error: `a page already exists at /${result.slug}`, slug: result.slug })
-        case 'invalid':
-          return reply
-            .code(400)
-            .send({ error: `/${result.slug}: ${result.error}`, slug: result.slug })
         case 'busy':
           return reply
             .code(409)
@@ -361,78 +307,27 @@ export async function registerPageApiRoutes(
       }
     }
 
-    // The move committed: invalidate first, so nothing below can leave stale
-    // reader HTML behind.
-    const touched = new Set([
-      ...result.moved.flatMap(({ from: f, to: t }) => [f, t]),
-      ...result.rewritten,
-    ])
-    for (const slug of touched) deps.onWrite?.(slug, 'moved')
-
-    // Settings that named a moved page follow it — judged against settings as
-    // they are NOW (a concurrent admin change wins). Not atomic with the move
-    // (plan: accepted risk); a lagging setting still resolves via the alias.
-    const relocated = new Map(result.moved.map(({ from: f, to: t }) => [f, t]))
-    const patch = settingsPatchFor(deps.getSettings(), relocated)
-    const changedSettings = Object.keys(patch)
-    if (changedSettings.length > 0) {
-      try {
-        await deps.updateSettings(patch, by)
-      } catch (err) {
-        req.log.error({ err, from: from.slug, to: to.slug }, 'settings did not follow page move')
-        changedSettings.length = 0
-      }
+    if (result.settingsError !== undefined) {
+      req.log.error(
+        { err: result.settingsError, from: body.from, to: body.to },
+        'settings did not follow page move',
+      )
     }
-
     req.log.info(
       {
-        from: from.slug,
-        to: to.slug,
-        by,
+        from: body.from,
+        to: body.to,
+        by: actor.by,
         moved: result.moved.length,
         rewritten: result.rewritten.length,
-        settings: changedSettings,
+        settings: result.settings,
       },
       'page moved',
     )
     return reply.send({
       moved: result.moved,
       rewritten: result.rewritten,
-      settings: changedSettings,
+      settings: result.settings,
     })
   })
-}
-
-/**
- * The move's per-page link rewrite: relative links resolve under each page's
- * link base before and after the move (the home page's base is the root, and
- * the home page itself may be moving). The home slug is read once, inside the
- * move transaction (first call), not when the request arrived.
- */
-function moveRewriter(getHomeSlug: () => string | null): MoveInput['rewrite'] {
-  let homeBefore: string | null | undefined
-  return (row, movedSlugs) => {
-    if (homeBefore === undefined) homeBefore = getHomeSlug()
-    const homeAfter = homeBefore === null ? null : (movedSlugs.get(homeBefore) ?? homeBefore)
-    const content = rewriteLinks(row.content, defaultPlugins, {
-      oldBase: wikiLinkBase(row.slug, homeBefore),
-      newBase: wikiLinkBase(row.newSlug, homeAfter),
-      moved: (slug) => movedSlugs.get(slug),
-    })
-    return content === row.content ? null : content
-  }
-}
-
-/** Settings fields naming a moved page, pointed at its new slug. */
-function settingsPatchFor(
-  settings: AppSettings,
-  relocated: ReadonlyMap<string, string>,
-): SettingsPatch {
-  const patch: SettingsPatch = {}
-  for (const field of PAGE_SLUG_SETTINGS) {
-    const value = settings[field]
-    const next = value === null ? undefined : relocated.get(value)
-    if (next !== undefined) patch[field] = next
-  }
-  return patch
 }
