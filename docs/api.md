@@ -196,9 +196,12 @@ Without `PUBLIC_URL` none of the routes below exist (404).
   any port) or identify themselves with a **Client ID Metadata Document**:
   an `https` `client_id` URL whose JSON names the app and its redirect URIs.
   The server fetches it (https only, public addresses only — the connection
-  is pinned to the checked address —, no redirects, 5 s, ≤ 5 KiB, cached per
-  `Cache-Control` between 5 min and 24 h; its `client_id` must equal its URL;
-  only `token_endpoint_auth_method: none`). Admins can block such an app.
+  is pinned to the checked address —, no redirects, a 2 s DNS lookup and a
+  5 s total deadline, ≤ 5 KiB, cached per `Cache-Control` between 5 min and
+  24 h; its `client_id` must equal its URL; only
+  `token_endpoint_auth_method: none`). The app is listed in `/admin` once a
+  signed-in user reaches its consent step (a signed-out request is checked
+  but stores nothing). Admins can block such an app.
   Dynamic client registration is not supported.
 - Scopes: `pages:read`, `pages:write` (`write` implies `read`). A request is
   allowed only if the token's scope **and** the role allow it: writes need an
@@ -582,7 +585,7 @@ already cached publicly-cached stay readable at the cache until they expire
   page index (+ search box). The index lists pages in slug order.
 - `GET /search/{terms}` — ranked results with highlighted snippets (see
   Search; no query strings anywhere on public routes). Malformed percent
-  escapes in `{terms}` answer 400.
+  escapes in `{terms}`, or terms over 200 characters, answer 400.
 - `GET /admin` — admin settings form (**admin role only**; authenticated
   non-admins get the `403` HTML document, anonymous get `401` JSON — the
   page is a known operator route, not a public surface).

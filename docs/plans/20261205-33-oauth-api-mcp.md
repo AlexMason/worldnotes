@@ -511,7 +511,50 @@ Every case below is an automated test. `npm test` runs the memory-backed suites,
 - 2026-12-06 (steps 5–6, minor): `OAuthRepository` gained `getGrantById` (a code row links to its grant, not to a user) and `consumeCode`/`consumeRefreshToken` return a `reused` redemption for replay detection; authorization codes use a `wn_ac_` prefix (the Design left their format open); OAuth constants and scope helpers live in `oauth/config.ts`. `deleteGrant` on refresh-token replay removes the remembered consent too (Decision 3: "revokes the whole grant").
 - 2026-12-06 (step 7, minor): `OpError.forbidden` carries `reason: 'scope' | 'role'`. Only a missing scope answers with the `insufficient_scope` challenge (re-authorizing can fix it); a role that cannot write gets a plain 403 `{error:'forbidden', reason:'role'}`, since a new token cannot help. Replacing text that occurs more than once — overlapping matches included (`aa` in `aaa`) — is `ambiguous`.
 - 2026-12-06 (step 8, minor): found by the e2e test — the SDK's `ClientCredentialsProvider` asks for every advertised scope, so the token endpoint now grants client credentials the requested scopes the client's role allows (RFC 6749 §3.3; the response's `scope` names them) and answers `invalid_scope` only when none is grantable, instead of refusing any request beyond the role. MCP tool scope checks use a small handler where `pages:write` implies read (the SDK's `requireScopes` matches exactly); `AuthInfo.resourceMetadataUrl` makes the SDK's 403 challenge name our metadata URL. The app version for the MCP server info is read from `package.json`.
+- 2026-12-06 (review, minor): CIMD clients that pass the document check are stored only when a signed-in user reaches the consent step; a signed-out authorize request still fetches and validates the document in the Design's order (client → redirect → … → session) but leaves no row behind, so anonymous visitors cannot fill the client table. The CIMD fetch has a real 5 s total deadline (not a socket idle timeout) and resolves through c-ares with a 2 s timeout. MCP tools advertise the operations' zod schemas but leave validation to the operation, so schema-rejected input is the same `{error:"invalid"}` as on `/api/v1` (and comes after the role check, as there). `PageService` logs moves itself (it gained a `log` dependency), so token-API and MCP moves are logged too. Redirect-URI rules moved to `oauth/redirect-uris.ts`. `/search/{terms}` refuses terms over 200 characters (the APIs' cap) with 400. The consent page uses `Referrer-Policy: same-origin` (under `no-referrer`, browsers post the form with `Origin: null`, which the same-origin check refuses).
 
 ## Review
 
 Mode: sub-agents
+
+### Findings (three fresh-context reviewers: A conformance, B quality, C security)
+
+Verified against the code before fixing. Two more bugs were found while checking the UI in a real browser before the reviews arrived.
+
+**Fixed (related):**
+
+| # | Sev. | Finding | Lenses | Commit |
+|---|---|---|---|---|
+| V1 | blocker | Consent page sent `Referrer-Policy: no-referrer` → browsers post `Origin: null` → every real approval refused (injected tests set `Origin` by hand) | browser check | 84eaeb2 |
+| V2 | minor | pg list/search/conflict rows reported fractional `updatedAt` | browser check | e0e7281 |
+| R1 | major | Successful `/mcp` responses lost CORS headers (`reply.hijack()` drops `reply.header`) | A, C | fc734a6 |
+| R2 | major | CIMD fetch: idle timeout instead of a deadline, no DNS timeout, real transport untested | A, B, C | f089962 |
+| R3 | major | `verifyBearer` blocked / user-gone / no-role / dev branches untested; test title overclaimed | B | fc734a6 |
+| R4 | minor | Malformed `%` in Basic credentials → 500 | B, C | 21d4300 |
+| R5 | minor | `listPages` validated `prefix` but queried the raw value (`lore/` → empty) | B, C | fc734a6 |
+| R6 | minor | Moves via `/api/v1` / MCP not logged; settings failure dropped | A, B | 6edaf2a |
+| R7 | minor | 185-line token handler; duplicated `invalid_target` check | B | 21d4300 |
+| R8 | minor | No logs for CIMD refusals, client-auth failures, token issuance | B | 21d4300 |
+| R9 | minor | Three AS refusal branches untested (public client with secret, approval after block, refresh with foreign resource) | B | 21d4300 |
+| R10 | minor | Redirect-URI rules duplicated across three modules | B | f089962 |
+| R11 | minor | Bearer-failure response and error body built twice | B | fc734a6 |
+| R12 | minor | Anonymous visitors could persist CIMD client rows | C | 21d4300 |
+| R13 | minor | Backlinks query could not use `page_links_target_idx` | C | 530ee82 |
+| R14 | minor | Schema-invalid MCP input returned the SDK's text error, not `{error:"invalid"}` | A | fc734a6 |
+| R15 | minor | `/search/{terms}` had no length cap (C's observation: adversarial queries take seconds) | C | 0921373 |
+
+**Deferred (nits):**
+
+- B11: `inTx` is local to `pages-pg.ts`; `oauth-pg.ts` and `link-backfill.ts` still hand-write BEGIN/COMMIT.
+- B12: each operation repeats the `denied → parse → slugOf` opening; `editPage` re-implements the service's missing-or-moved lookup.
+- B14: `registerOAuthServer` breaks the `register…Routes` naming; some tests compare whole `WWW-Authenticate` strings.
+- A5: the parity script has no `forbidden` step (role denial is tested per surface).
+- C (optional): in-flight CIMD fetches are not coalesced per `client_id`, and failed fetches are not cached.
+
+B13 (session move log recorded raw input) was resolved by R6: the service logs normalized slugs.
+
+**Unrelated:** none.
+
+**Dismissed:** none.
+
+Checks after the fixes: typecheck, lint, Prettier clean; `test:coverage` with Postgres 98 files / 1685 tests passed, 95.0 % statements, 89.1 % branches.

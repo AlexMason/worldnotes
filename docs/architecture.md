@@ -550,14 +550,20 @@ consent form is sealed with the session secrets and bound to the user.
 Clients are admin-registered (machine: secret + role + surface; MCP app:
 redirect URIs) or self-described by a Client ID Metadata Document fetched by
 `oauth/cimd.ts` (public addresses only, connection pinned to the checked
-address). Every token is bound to one resource (`/api/v1` or `/mcp`);
+address, total deadline; stored only once a signed-in user reaches consent).
+What a redirect URI may be and how it matches (loopback: any port) lives in
+`oauth/redirect-uris.ts`, shared by the admin API, CIMD and the AS. Every
+token is bound to one resource (`/api/v1` or `/mcp`);
 `oauth/bearer.ts` checks hash, expiry, resource, client state and the
 user's current role on every request, and builds the RFC 6750/9728
-challenges. The MCP route verifies the bearer itself, then hands the
-request to the SDK (`createMcpHandler` + `toNodeHandler`, one stateless
-server per request) with the actor in `AuthInfo.extra`; per-tool scope
-challenges come from the SDK before a tool runs. All of it is registered
-only when `PUBLIC_URL` is set.
+challenges. The MCP route verifies the bearer itself, copies headers set on
+the reply (CORS) to the raw response, then hands the request to the SDK
+(`createMcpHandler` + `toNodeHandler`, one stateless server per request)
+with the actor in `AuthInfo.extra`; per-tool scope challenges come from the
+SDK before a tool runs. Tools advertise the operations' zod schemas but
+leave validation to the operation, so bad input is the same `invalid`
+error on both surfaces. Moves are logged by `PageService` itself. All of it
+is registered only when `PUBLIC_URL` is set.
 
 ## Auth
 
