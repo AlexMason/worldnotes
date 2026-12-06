@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { createMemoryPagesRepository } from '../db/pages-memory'
 import { describeMoveContract, moveInput } from './helpers/move-contract'
+import {
+  describeLinkIndexContract,
+  describePagesContract,
+  describeSearchContract,
+} from './helpers/pages-contract'
 
 function page(
   slug: string,
@@ -58,33 +63,32 @@ describe('memory PagesRepository', () => {
     if (fresh.ok) expect(fresh.record.version).toBe(1)
   })
 
-  it('list sorts newest first and filters case-insensitively', async () => {
-    const repo = createMemoryPagesRepository()
-    await repo.put('one', { title: 'First Post', content: 'alpha' })
-    await new Promise((r) => setTimeout(r, 2))
-    await repo.put('two', { title: 'Second', content: 'Beta text' })
+  it('suggest matches slug and title case-insensitively, never the body, newest first', async () => {
+    const seed = (slug: string, title: string, content: string, updatedAt: number) => ({
+      slug,
+      title,
+      content,
+      version: 1,
+      updatedAt,
+      updatedBy: null,
+    })
+    const repo = createMemoryPagesRepository([
+      seed('lore/old-gods', 'The Old Gods', 'nothing relevant', 1),
+      seed('diary', 'Diary', 'I read about the old gods today', 2),
+      seed('gods-list', 'Gods', 'x', 3),
+    ])
 
-    const all = await repo.list()
-    expect(all.map((p) => p.slug)).toEqual(['two', 'one'])
-
-    expect((await repo.list({ query: 'beta' })).map((p) => p.slug)).toEqual(['two'])
-    expect((await repo.list({ query: 'first post' })).map((p) => p.slug)).toEqual(['one'])
-    expect((await repo.list({ query: 'ONE' })).map((p) => p.slug)).toEqual(['one'])
-    expect((await repo.list({ limit: 1 })).map((p) => p.slug)).toEqual(['two'])
-  })
-
-  it("list scope 'name' matches slug and title but not the body", async () => {
-    const repo = createMemoryPagesRepository()
-    await repo.put('lore/old-gods', { title: 'The Old Gods', content: 'nothing relevant' })
-    await repo.put('diary', { title: 'Diary', content: 'I read about the old gods today' })
-
-    const body = await repo.list({ query: 'old gods' })
-    expect(body.map((p) => p.slug).sort()).toEqual(['diary', 'lore/old-gods'])
-    const named = await repo.list({ query: 'old gods', scope: 'name' })
-    expect(named.map((p) => p.slug)).toEqual(['lore/old-gods'])
-    expect(
-      (await repo.list({ query: 'LORE', scope: 'name', limit: 5 })).map((p) => p.slug),
-    ).toEqual(['lore/old-gods'])
+    expect((await repo.suggest({ query: 'old gods', limit: 10 })).map((p) => p.slug)).toEqual([
+      'lore/old-gods',
+    ])
+    expect((await repo.suggest({ query: 'GODS', limit: 10 })).map((p) => p.slug)).toEqual([
+      'gods-list',
+      'lore/old-gods',
+    ])
+    expect((await repo.suggest({ query: 'LORE', limit: 5 })).map((p) => p.slug)).toEqual([
+      'lore/old-gods',
+    ])
+    expect(await repo.suggest({ query: 'gods', limit: 1 })).toHaveLength(1)
   })
 
   it('delete removes and reports whether a row went away', async () => {
@@ -118,7 +122,7 @@ describe('memory PagesRepository', () => {
   it('destroy clears the world', async () => {
     const repo = createMemoryPagesRepository([page('a')])
     await repo.destroy()
-    expect(await repo.list()).toEqual([])
+    expect(await repo.list({ limit: 10 })).toEqual([])
   })
 })
 
@@ -149,3 +153,14 @@ describe('memory PagesRepository.titles', () => {
 })
 
 describeMoveContract('memory PagesRepository', () => createMemoryPagesRepository())
+describePagesContract('memory PagesRepository', () => createMemoryPagesRepository())
+describeLinkIndexContract('memory PagesRepository', () => createMemoryPagesRepository())
+// The search suite seeds in beforeEach and reads in the test: one instance per test.
+let searchRepo = createMemoryPagesRepository()
+describeSearchContract(
+  'memory PagesRepository',
+  () => searchRepo,
+  async () => {
+    searchRepo = createMemoryPagesRepository()
+  },
+)

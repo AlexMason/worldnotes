@@ -435,6 +435,24 @@ describe('SSR pages', () => {
     expect(landing.body).toContain('wn-search-form')
   })
 
+  it('search shows escaped snippets with the match marked; malformed or overlong terms are a 400', async () => {
+    await repo.put('fruit', { title: 'Fruit', content: 'a <b>ripe</b> pineapple tale' })
+    const res = await app.inject({ method: 'GET', url: '/search/pineapple' })
+    expect(res.body).toContain(
+      '<p class="wn-search-snippet">a &lt;b&gt;ripe&lt;/b&gt; <mark>pineapple</mark> tale</p>',
+    )
+
+    const bad = await app.inject({ method: 'GET', url: '/search/%E0%A4%A' })
+    expect(bad.statusCode).toBe(400)
+    // Same 200-character cap as the APIs' query parameter.
+    expect(
+      (await app.inject({ method: 'GET', url: `/search/${'a'.repeat(200)}` })).statusCode,
+    ).toBe(200)
+    expect(
+      (await app.inject({ method: 'GET', url: `/search/${'a'.repeat(201)}` })).statusCode,
+    ).toBe(400)
+  })
+
   it('reserved prefixes under the catch-all return JSON 404', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/unknown' })
     expect(res.statusCode).toBe(404)

@@ -19,6 +19,7 @@ import { THEME_CSS_MAX, THEME_DESCRIPTION_MAX, THEME_NAME_MAX } from '../themes'
 import type { ThemeRow } from '../db/themes-repository'
 import type { MediaRepository } from '../db/media-repository'
 import type { UserRecord, UsersRepository } from '../db/users-repository'
+import type { OAuthClient, OAuthGrant, OAuthRepository } from '../oauth/repository'
 import type { PagesRepository } from '../db/repository'
 import type { ReaderRenderer } from '../render/reader'
 import type { RenderCache } from '../cache'
@@ -36,6 +37,8 @@ export interface AdminDeps {
   render: ReaderRenderer
   /** Theme gallery store (listing only — writes go through /api/themes). */
   themes: ThemeService
+  /** OAuth store when PUBLIC_URL enables the OAuth server; null otherwise. */
+  oauth: OAuthRepository | null
 }
 
 /**
@@ -223,6 +226,93 @@ const USERS_SCRIPT = `
 })();
 `
 
+// OAuth clients & MCP connections: every row has its own buttons and message
+// line (users/themes pattern). A new or rotated secret is shown once in a
+// panel; "Done" reloads so the table reflects the change.
+const OAUTH_SCRIPT = `
+(function () {
+  async function call(url, body) {
+    try {
+      var res = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      var data = null;
+      try { data = await res.json(); } catch (err) { /* 204 */ }
+      return { ok: res.ok, status: res.status, data: data };
+    } catch (err) {
+      return { ok: false, status: 'network error', data: null };
+    }
+  }
+  function show(msg, text) { msg.hidden = false; msg.textContent = text; }
+  function failure(r) { return (r.data && r.data.error) || r.status; }
+  var panel = document.getElementById('wn-oauth-secret-panel');
+  function reveal(id, secret) {
+    document.getElementById('wn-oauth-new-id').textContent = id;
+    document.getElementById('wn-oauth-secret').textContent = secret;
+    panel.hidden = false;
+  }
+  var done = document.getElementById('wn-oauth-secret-done');
+  if (done) done.addEventListener('click', function () { location.reload(); });
+
+  var create = document.getElementById('wn-oauth-create');
+  if (create) create.addEventListener('click', async function () {
+    var msg = document.getElementById('wn-oauth-create-msg');
+    var type = document.getElementById('wn-oauth-type').value;
+    var body = { type: type, name: document.getElementById('wn-oauth-name').value };
+    if (type === 'machine') {
+      body.surface = document.getElementById('wn-oauth-surface').value;
+      body.role = document.getElementById('wn-oauth-role').value;
+    } else {
+      body.redirectUris = document.getElementById('wn-oauth-redirects').value
+        .split('\\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    }
+    show(msg, 'Creating…');
+    var r = await call('/api/oauth-clients', body);
+    if (!r.ok) { show(msg, 'Create failed — ' + failure(r)); return; }
+    if (r.data.secret) { show(msg, 'Created.'); reveal(r.data.client.id, r.data.secret); }
+    else location.reload();
+  });
+
+  var CONFIRM = {
+    delete: 'Delete this client? Its tokens and connections stop working at once.',
+    rotate: 'Rotate the secret? The current secret stops working at once.',
+    block: 'Block this app? Its connections end at once and it cannot connect again.',
+  };
+  document.querySelectorAll('tr[data-client-id]').forEach(function (row) {
+    var msg = row.querySelector('.wn-oauth-msg');
+    var id = row.dataset.clientId;
+    row.querySelectorAll('button[data-action]').forEach(function (btn) {
+      btn.addEventListener('click', async function () {
+        var action = btn.dataset.action;
+        if (CONFIRM[action] && !confirm(CONFIRM[action])) return;
+        show(msg, 'Working…');
+        var r = action === 'rotate' ? await call('/api/oauth-clients/rotate', { id: id })
+          : action === 'delete' ? await call('/api/oauth-clients/delete', { id: id })
+          : await call('/api/oauth-clients/block', { id: id, blocked: action === 'block' });
+        if (!r.ok) { show(msg, 'Failed — ' + failure(r)); return; }
+        if (action === 'rotate') { show(msg, 'Rotated.'); reveal(id, r.data.secret); }
+        else location.reload();
+      });
+    });
+  });
+
+  document.querySelectorAll('tr[data-grant-id]').forEach(function (row) {
+    var msg = row.querySelector('.wn-oauth-msg');
+    var btn = row.querySelector('button[data-action="revoke"]');
+    if (!btn || !msg) return;
+    btn.addEventListener('click', async function () {
+      if (!confirm('Revoke this connection? The app loses access at once.')) return;
+      show(msg, 'Revoking…');
+      var r = await call('/api/oauth-grants/revoke', { id: Number(row.dataset.grantId) });
+      if (!r.ok) { show(msg, 'Failed — ' + failure(r)); return; }
+      location.reload();
+    });
+  });
+})();
+`
+
 // Theme gallery: one block per theme, each with its own buttons and message
 // line (favicon/users pattern) so a failed save (400 invalid CSS, 409 name
 // taken / delete-active) never buries the rest of the gallery. Writes hit
@@ -396,6 +486,113 @@ function usersSection(user: { sub: string } | null, rows: UserRecord[]): string 
   )
 }
 
+const KIND_LABELS: Record<OAuthClient['kind'], string> = {
+  confidential: 'Machine',
+  public: 'MCP app',
+  cimd: 'MCP app (metadata document)',
+}
+
+const formatWhen = (ms: number | null): string => (ms === null ? '\u2014' : formatLogin(ms))
+
+/**
+ * OAuth clients: create machine (client-credentials) clients and MCP apps,
+ * rotate secrets, delete, block self-registered (CIMD) apps. Names and
+ * redirect URIs of CIMD apps come from a remote document — escaped like
+ * every other string here.
+ */
+function oauthClientsSection(clients: OAuthClient[]): string {
+  const actions = (c: OAuthClient): string => {
+    if (c.kind === 'cimd') {
+      return c.blockedAt === null
+        ? `<button type="button" data-action="block">Block</button>`
+        : `<button type="button" data-action="unblock">Unblock</button>`
+    }
+    return (
+      (c.kind === 'confidential'
+        ? `<button type="button" data-action="rotate">Rotate secret</button> `
+        : '') + `<button type="button" data-action="delete">Delete</button>`
+    )
+  }
+  const trs = clients
+    .map(
+      (c) =>
+        `<tr data-client-id="${escapeHtml(c.id)}">` +
+        `<td>${escapeHtml(c.name)}${c.blockedAt !== null ? ' <em>(blocked)</em>' : ''}</td>` +
+        `<td><code>${escapeHtml(c.id)}</code></td>` +
+        `<td>${KIND_LABELS[c.kind]}</td>` +
+        `<td>${c.surface === 'api' ? 'API' : 'MCP'}</td>` +
+        `<td>${c.role ?? 'user’s role'}</td>` +
+        `<td>${formatWhen(c.createdAt)}</td>` +
+        `<td>${formatWhen(c.lastUsedAt)}</td>` +
+        `<td>${actions(c)}<p class="wn-oauth-msg wn-admin-msg" hidden></p></td>` +
+        `</tr>`,
+    )
+    .join('')
+  return (
+    `<section id="wn-oauth-clients" class="wn-admin-form" style="margin-top:2rem">` +
+    `<h2>OAuth clients</h2>` +
+    (trs
+      ? `<table class="wn-users-table"><thead><tr><th>Name</th><th>Client ID</th><th>Type</th>` +
+        `<th>Surface</th><th>Role</th><th>Created</th><th>Last used</th><th></th></tr></thead>` +
+        `<tbody>${trs}</tbody></table>`
+      : `<p class="wn-admin-msg">No clients yet.</p>`) +
+    `<fieldset class="wn-admin-fieldset"><legend>New client</legend>` +
+    `<label>Name<input type="text" id="wn-oauth-name" maxlength="100"></label>` +
+    `<label>Type<select id="wn-oauth-type">` +
+    `<option value="machine">Machine (client credentials; scripts, services, agents)</option>` +
+    `<option value="app">MCP app (users sign in; redirect URIs below)</option></select></label>` +
+    `<label>Surface (machine)<select id="wn-oauth-surface">` +
+    `<option value="api">API (/api/v1)</option><option value="mcp">MCP (/mcp)</option></select></label>` +
+    `<label>Role (machine)<select id="wn-oauth-role">` +
+    `<option value="editor">editor</option><option value="viewer">viewer</option></select></label>` +
+    `<label>Redirect URIs (MCP app, one per line)<textarea id="wn-oauth-redirects" rows="3"></textarea></label>` +
+    `<button type="button" id="wn-oauth-create">Create client</button>` +
+    `<p id="wn-oauth-create-msg" class="wn-admin-msg" hidden></p>` +
+    `</fieldset>` +
+    `<div id="wn-oauth-secret-panel" hidden><p class="wn-admin-msg"><strong>Copy this client secret now — it is not shown again.</strong></p>` +
+    `<p>Client ID <code id="wn-oauth-new-id"></code></p><p>Secret <code id="wn-oauth-secret"></code></p>` +
+    `<button type="button" id="wn-oauth-secret-done">Done</button></div>` +
+    `<p class="wn-admin-msg">MCP apps that identify with a metadata document (such as Claude) register
+       themselves the first time a user connects them; block one to refuse it.</p>` +
+    `</section>`
+  )
+}
+
+/** Remembered consents: which user connected which MCP app. */
+function mcpConnectionsSection(
+  grants: (OAuthGrant & { clientName: string })[],
+  users: ReadonlyMap<string, UserRecord>,
+): string {
+  const trs = grants
+    .map((g) => {
+      const u = users.get(g.userSub)
+      const who = u?.name ?? u?.email ?? g.userSub
+      return (
+        `<tr data-grant-id="${g.id}">` +
+        `<td>${escapeHtml(who)}${who !== g.userSub ? ` <code>${escapeHtml(g.userSub)}</code>` : ''}</td>` +
+        `<td>${escapeHtml(g.clientName)}</td>` +
+        `<td>${escapeHtml(g.scopes.join(' '))}</td>` +
+        `<td>${formatWhen(g.createdAt)}</td>` +
+        `<td>${formatWhen(g.lastUsedAt)}</td>` +
+        `<td><button type="button" data-action="revoke">Revoke</button>` +
+        `<p class="wn-oauth-msg wn-admin-msg" hidden></p></td>` +
+        `</tr>`
+      )
+    })
+    .join('')
+  return (
+    `<section id="wn-mcp-connections" class="wn-admin-form" style="margin-top:2rem">` +
+    `<h2>MCP connections</h2>` +
+    (trs
+      ? `<table class="wn-users-table"><thead><tr><th>User</th><th>App</th><th>Scopes</th>` +
+        `<th>Connected</th><th>Last used</th><th></th></tr></thead><tbody>${trs}</tbody></table>`
+      : `<p class="wn-admin-msg">No one has connected an MCP app yet.</p>`) +
+    `<p class="wn-admin-msg">Revoking ends the app’s access at once; the user is asked to approve it again
+       the next time it connects.</p>` +
+    `</section>`
+  )
+}
+
 export async function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps): Promise<void> {
   const { config, settings, media, users, nav } = deps
 
@@ -421,6 +618,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps)
         : `<p class="wn-admin-msg">The ${label} page \u201c${escapeHtml(slug)}\u201d does not exist yet —
            the built-in document stays in use until it does.</p>`
     }
+    const userRows = await users.list({ limit: 500 })
     // Leading newline in each textarea guards against the HTML parser
     // swallowing a stored value's own first newline (it strips exactly one
     // after the opening tag; this synthetic one is what gets stripped).
@@ -483,7 +681,16 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps)
       `<p id="wn-icon-msg" class="wn-admin-msg" hidden></p>` +
       `</section>` +
       themesSection(await deps.themes.list(), s.activeThemeId) +
-      usersSection(req.user, await users.list({ limit: 500 }))
+      usersSection(req.user, userRows) +
+      (deps.oauth
+        ? oauthClientsSection(await deps.oauth.listClients()) +
+          mcpConnectionsSection(
+            await deps.oauth.listGrants(),
+            new Map(userRows.map((u) => [u.sub, u])),
+          )
+        : `<section class="wn-admin-form" style="margin-top:2rem"><h2>OAuth clients</h2>` +
+          `<p class="wn-admin-msg">The token API and MCP server are off. Set <code>PUBLIC_URL</code>
+             to this site's public origin to enable them.</p></section>`)
 
     const html = renderLayout({
       title: 'Admin settings',
@@ -501,7 +708,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps)
       // they can never deface or bury the recovery form.
       navLinks,
       faviconMediaId: s.requireLogin && !req.user ? null : s.faviconMediaId,
-      scripts: ADMIN_SCRIPT + ICON_SCRIPT + THEMES_SCRIPT + USERS_SCRIPT,
+      scripts: ADMIN_SCRIPT + ICON_SCRIPT + THEMES_SCRIPT + USERS_SCRIPT + OAUTH_SCRIPT,
     })
     return reply
       .header('content-type', 'text/html; charset=utf-8')

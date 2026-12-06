@@ -17,7 +17,8 @@ import { createThemeService } from './themes'
 import { registerSessions } from './auth/session'
 import { registerRoleResolver } from './auth/roles'
 import { registerAuthRoutes } from './auth/routes'
-import { registerPageApiRoutes, type PageWriteChange } from './routes/pages-api'
+import { registerPageApiRoutes } from './routes/pages-api'
+import { createPageService, type PageWriteChange } from './pages/page-service'
 import { registerSettingsApiRoutes } from './routes/settings-api'
 import { registerThemesApiRoutes } from './routes/themes-api'
 import { registerUsersApiRoutes } from './routes/users-api'
@@ -36,8 +37,26 @@ import type { OidcRelyingParty } from './auth/oidc'
 import fastifyStatic from '@fastify/static'
 import fastifyMultipart from '@fastify/multipart'
 import { existsSync, readFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
+import type { OAuthRepository } from './oauth/repository'
+import { createMemoryOAuthRepository } from './db/oauth-memory'
+import { createCimdFetcher, type CimdFetcher } from './oauth/cimd'
+import { oauthEndpoints } from './oauth/config'
+import { registerCors } from './oauth/cors'
+import { registerFormBody } from './oauth/form-body'
+import { registerOAuthServer } from './routes/oauth-as'
+import { registerApiV1Routes } from './routes/api-v1'
+import { registerOAuthAdminApiRoutes } from './routes/oauth-admin-api'
+import { createPageOperations } from './pages/operations'
+import { registerMcpRoutes } from './routes/mcp'
+
+/** The app version (package.json), reported by the MCP server. */
+const APP_VERSION = (
+  JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+    version: string
+  }
+).version
 
 /**
  * URL of the client entry script, versioned by its CONTENT. The entry keeps a
@@ -77,6 +96,12 @@ export interface AppDeps {
   users?: UsersRepository | null
   /** Fastify logger; omitted = silent (tests). Bootstrap passes real config. */
   logger?: FastifyServerOptions['logger']
+  /** OAuth server store (used when config.publicUrl is set); memory in tests. */
+  oauth?: OAuthRepository
+  /** CIMD metadata fetcher; tests inject one without network access. */
+  cimd?: CimdFetcher
+  /** Clock for OAuth expiry decisions; tests inject a controllable one. */
+  now?: () => number
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
@@ -208,15 +233,28 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     },
   })
 
+  const pageService = createPageService({
+    pages: deps.pages,
+    getSettings: () => settingsService.get(),
+    updateSettings: (patch, by) => settingsService.update(patch, by),
+    onWrite: invalidate,
+    log: app.log,
+  })
+
   await registerSettingsApiRoutes(app, {
     settings: settingsService,
     media: mediaRepo,
     themes: themeService,
     cache,
+    reindexHome: (previous, next) => pageService.reindexHome(previous, next),
   })
   await registerThemesApiRoutes(app, { themes: themeService, settings: settingsService })
   await registerUsersApiRoutes(app, { users: usersRepo })
   const readerRender = createReaderRenderer(deps.pages, () => settingsService.get().homeSlug)
+  // OAuth (authorization server, token API, MCP server, admin of its clients):
+  // only with a configured public origin.
+  const publicUrl = deps.config.publicUrl
+  const oauthRepo = publicUrl === null ? null : (deps.oauth ?? createMemoryOAuthRepository())
   await registerAdminRoutes(app, {
     config: deps.config,
     settings: settingsService,
@@ -227,6 +265,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     cache,
     render: readerRender,
     themes: themeService,
+    oauth: oauthRepo,
   })
   await registerMediaRoutes(app, {
     media: mediaRepo,
@@ -236,11 +275,50 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   await registerPwaRoutes(app, { settings: settingsService })
 
+  if (publicUrl !== null && oauthRepo !== null) {
+    const endpoints = oauthEndpoints(publicUrl)
+    const oauth = oauthRepo
+    const now = deps.now ?? Date.now
+    registerFormBody(app)
+    registerCors(app, [
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-protected-resource/*',
+      '/oauth/token',
+      '/oauth/revoke',
+      '/api/v1/*',
+      '/mcp',
+    ])
+    await registerOAuthServer(app, {
+      endpoints,
+      oauth,
+      cimd: deps.cimd ?? createCimdFetcher(),
+      // Consent forms are sealed like sessions; auth-disabled dev mode may run
+      // without session secrets, so it gets a per-process one.
+      consentSecrets:
+        deps.config.sessionSecrets.length > 0
+          ? deps.config.sessionSecrets
+          : [randomBytes(32).toString('hex')],
+      getSettings: () => settingsService.get(),
+      authDisabled: deps.config.authDisabled,
+      now,
+    })
+    const bearer = {
+      endpoints,
+      oauth,
+      users: usersRepo,
+      authDisabled: deps.config.authDisabled,
+      now,
+    }
+    const operations = createPageOperations({ pages: deps.pages, service: pageService })
+    await registerApiV1Routes(app, { bearer, operations })
+    await registerMcpRoutes(app, { bearer, operations, version: APP_VERSION })
+    await registerOAuthAdminApiRoutes(app, { oauth })
+  }
+
   await registerPageApiRoutes(app, {
     pages: deps.pages,
+    service: pageService,
     getSettings: () => settingsService.get(),
-    updateSettings: (patch, by) => settingsService.update(patch, by),
-    onWrite: invalidate,
   })
   await registerPageEventRoutes(app, { hub: live, getSettings: () => settingsService.get() })
 

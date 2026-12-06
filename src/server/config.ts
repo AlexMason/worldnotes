@@ -61,6 +61,12 @@ const EnvSchema = z.object({
   // measured on the PNG the browser produced AFTER downscaling/conversion.
   MEDIA_MAX_BYTES: z.coerce.number().int().positive().default(2_097_152),
   PHOTO_MAX_BYTES: z.coerce.number().int().positive().default(15_728_640),
+
+  // OAuth 2 authorization server, token API (/api/v1) and MCP server (/mcp).
+  /** Public origin of this instance (scheme://host[:port], no path), e.g.
+   *  https://notes.example — the OAuth issuer and the base of the resource
+   *  URIs. Unset: those routes are not registered. */
+  PUBLIC_URL: z.string().url().optional(),
 })
 
 export type Env = z.infer<typeof EnvSchema>
@@ -80,6 +86,9 @@ export interface ServerConfig {
   defaultRole: 'viewer' | 'editor'
   /** Subs that always provision as admin (see BOOTSTRAP_ADMIN_SUBS). */
   bootstrapAdminSubs: string[]
+  /** Normalized PUBLIC_URL origin (no trailing slash), or null when the OAuth
+   *  server, token API and MCP server are off. */
+  publicUrl: string | null
 }
 
 export function loadConfig(overrides: Record<string, string | undefined> = {}): ServerConfig {
@@ -131,5 +140,21 @@ export function loadConfig(overrides: Record<string, string | undefined> = {}): 
     authDisabled,
     defaultRole: env.DEFAULT_ROLE,
     bootstrapAdminSubs: env.BOOTSTRAP_ADMIN_SUBS,
+    publicUrl: env.PUBLIC_URL === undefined ? null : parsePublicUrl(env.PUBLIC_URL, isProduction),
   }
+}
+
+/** An origin: http(s), no path/query/fragment/credentials; https in production. */
+function parsePublicUrl(raw: string, isProduction: boolean): string {
+  const url = new URL(raw)
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error('PUBLIC_URL must be an http(s) URL')
+  }
+  if (isProduction && url.protocol !== 'https:') {
+    throw new Error('PUBLIC_URL must use https when NODE_ENV=production')
+  }
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
+    throw new Error('PUBLIC_URL must be an origin (scheme://host[:port]) without a path')
+  }
+  return url.origin
 }

@@ -58,6 +58,7 @@ validated at boot (`src/server/config.ts`).
 | `CACHE_MAX_ENTRIES` / `CACHE_TTL_SECONDS` | Bounded SSR render cache |
 | `AUTOSAVE_DEBOUNCE_MS` | Editor idle time before a save PUT (default 1500) |
 | `AUTH_DISABLED=1` | **Development only** — fake editor user; refused when `NODE_ENV=production` |
+| `PUBLIC_URL` | Public origin (e.g. `https://notes.example`, `https` in production). Turns on the OAuth 2 server, the token API (`/api/v1`) and the MCP server (`/mcp`); see [docs/api.md](docs/api.md#programmatic-access-oauth-2-token-api-and-mcp) |
 
 Auth model: **any account the OIDC provider lets in may edit.** Gate who can
 obtain an account at the provider (or a reverse-proxy layer) to restrict

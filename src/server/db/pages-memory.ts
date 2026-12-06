@@ -4,23 +4,38 @@
 // exercise the real contract.
 
 import type {
+  Backlink,
   CreateResult,
   DeleteResult,
   MoveResult,
+  OutgoingLink,
   PageListItem,
   PageRecord,
+  PageWrite,
   PagesRepository,
   PutResult,
+  SearchHit,
 } from './repository'
 import { computeRowUpdates, moveSuccess, planMove } from './page-move'
+import { contentHash } from '../pages/content-hash'
+import { scorePage } from './search-memory'
+
+/** A seed row; `contentHash` is derived from `content` when omitted. */
+export type SeedPage = Omit<PageRecord, 'contentHash'> & { contentHash?: string }
+
+function toListItem(page: PageRecord): PageListItem {
+  return { slug: page.slug, title: page.title, updatedAt: page.updatedAt }
+}
 
 export function createMemoryPagesRepository(
-  seed: PageRecord[] = [],
+  seed: SeedPage[] = [],
 ): PagesRepository & { dump(): PageRecord[] } {
   const pages = new Map<string, PageRecord>()
   // Stable page identity (pages.id): survives moves, owns aliases.
   const ids = new Map<string, number>()
   const aliases = new Map<string, number>()
+  // Link index (page_links): page id → resolved outgoing link slugs.
+  const links = new Map<number, Set<string>>()
   let nextId = 1
 
   function slugOfId(id: number): string | null {
@@ -37,27 +52,51 @@ export function createMemoryPagesRepository(
     const id = ids.get(slug)
     if (!pages.delete(slug)) return false
     ids.delete(slug)
+    if (id !== undefined) links.delete(id)
     for (const [alias, pageId] of aliases) if (pageId === id) aliases.delete(alias)
     return true
   }
 
-  function snapshot(slug: string, title: string, content: string, by: string | null): PageRecord {
+  function snapshot(slug: string, data: PageWrite): PageRecord {
     const prev = pages.get(slug)
     const record: PageRecord = {
       slug,
-      title,
-      content,
+      title: data.title,
+      content: data.content,
+      contentHash: contentHash(data.content),
       version: (prev?.version ?? 0) + 1,
       updatedAt: Date.now(),
-      updatedBy: by,
+      updatedBy: data.by ?? null,
     }
     if (!ids.has(slug)) ids.set(slug, nextId++)
     pages.set(slug, record)
+    links.set(ids.get(slug)!, new Set(data.links))
     return { ...record }
   }
 
+  /** Shared by the version- and hash-guarded writes (put and delete agree on failures). */
+  function guarded(
+    slug: string,
+    matches: (page: PageRecord) => boolean,
+  ): { ok: true } | Extract<PutResult, { ok: false }> {
+    const prev = pages.get(slug)
+    if (!prev) return { ok: false, reason: 'missing' }
+    if (!matches(prev)) {
+      return {
+        ok: false,
+        reason: 'conflict',
+        current: {
+          version: prev.version,
+          updatedAt: prev.updatedAt,
+          contentHash: prev.contentHash,
+        },
+      }
+    }
+    return { ok: true }
+  }
+
   for (const page of seed) {
-    pages.set(page.slug, { ...page })
+    pages.set(page.slug, { ...page, contentHash: page.contentHash ?? contentHash(page.content) })
     ids.set(page.slug, nextId++)
   }
 
@@ -84,7 +123,15 @@ export function createMemoryPagesRepository(
       return resolveAlias(slug)
     },
 
-    async move({ from, to, by = null, validate, rewrite, title }): Promise<MoveResult> {
+    async move({
+      from,
+      to,
+      by = null,
+      validate,
+      rewrite,
+      title,
+      links: linksOf,
+    }): Promise<MoveResult> {
       const subtree = [...pages.keys()]
         .filter((slug) => slug === from || slug.startsWith(`${from}/`))
         .sort()
@@ -121,68 +168,86 @@ export function createMemoryPagesRepository(
           slug: u.newSlug,
           title: u.title,
           content: u.content,
+          contentHash: contentHash(u.content),
           version: prev.version + (u.contentChanged ? 1 : 0),
           updatedAt: now,
           updatedBy: by,
         })
         ids.set(u.newSlug, id)
+        links.set(id, new Set(linksOf(u.newSlug, u.content)))
       }
       for (const target of plan.moved.values()) aliases.delete(target)
       for (const [oldSlug, newSlug] of plan.moved) aliases.set(oldSlug, ids.get(newSlug)!)
       return moveSuccess(plan.moved, updates)
     },
 
-    async list(opts = {}) {
-      const { query, limit, scope } = opts
-      let items = [...pages.values()].sort((a, b) => b.updatedAt - a.updatedAt)
-      if (query) {
-        const needle = query.toLowerCase()
-        items = items.filter(
+    async list({ prefix, depth, after, limit }) {
+      const maxSegments =
+        depth === undefined ? Infinity : (prefix ? prefix.split('/').length : 0) + depth
+      return [...pages.values()]
+        .filter(
           (p) =>
-            p.slug.toLowerCase().includes(needle) ||
-            p.title.toLowerCase().includes(needle) ||
-            (scope !== 'name' && p.content.toLowerCase().includes(needle)),
+            (prefix === undefined || p.slug.startsWith(`${prefix}/`)) &&
+            p.slug.split('/').length <= maxSegments &&
+            (after === undefined || p.slug > after),
         )
+        .sort((a, b) => (a.slug < b.slug ? -1 : 1))
+        .slice(0, limit)
+        .map(toListItem)
+    },
+
+    async search({ query, limit }) {
+      const hits: SearchHit[] = []
+      for (const page of pages.values()) {
+        const scored = scorePage(query, page)
+        if (scored) hits.push({ ...toListItem(page), ...scored })
       }
-      const mapped: PageListItem[] = items.map((p) => ({
-        slug: p.slug,
-        title: p.title,
-        updatedAt: p.updatedAt,
-      }))
-      return limit ? mapped.slice(0, limit) : mapped
+      return hits.sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt).slice(0, limit)
     },
 
-    async put(slug, { title, content, by = null }) {
-      return snapshot(slug, title, content, by)
+    async suggest({ query, limit }) {
+      const needle = query.toLowerCase()
+      return [...pages.values()]
+        .filter(
+          (p) => p.slug.toLowerCase().includes(needle) || p.title.toLowerCase().includes(needle),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, limit)
+        .map(toListItem)
     },
 
-    async putIfMatch(slug, { title, content, by = null }, ifMatch): Promise<PutResult> {
-      const prev = pages.get(slug)
-      if (!prev) return { ok: false, reason: 'missing' }
-      if (prev.version !== ifMatch)
-        return {
-          ok: false,
-          reason: 'conflict',
-          current: { version: prev.version, updatedAt: prev.updatedAt },
-        }
-      return { ok: true, record: snapshot(slug, title, content, by) }
+    async put(slug, data) {
+      return snapshot(slug, data)
     },
 
-    async create(slug, { title, content, by = null }): Promise<CreateResult> {
+    async putIfMatch(slug, data, ifMatch): Promise<PutResult> {
+      const check = guarded(slug, (p) => p.version === ifMatch)
+      if (!check.ok) return check
+      return { ok: true, record: snapshot(slug, data) }
+    },
+
+    async putIfHash(slug, data, hash): Promise<PutResult> {
+      const check = guarded(slug, (p) => p.contentHash === hash)
+      if (!check.ok) return check
+      return { ok: true, record: snapshot(slug, data) }
+    },
+
+    async create(slug, data): Promise<CreateResult> {
       if (pages.has(slug))
         return { ok: false, reason: 'exists', current: { version: pages.get(slug)!.version } }
-      return { ok: true, record: snapshot(slug, title, content, by) }
+      return { ok: true, record: snapshot(slug, data) }
     },
 
     async deleteIfMatch(slug, ifMatch): Promise<DeleteResult> {
-      const prev = pages.get(slug)
-      if (!prev) return { ok: false, reason: 'missing' }
-      if (prev.version !== ifMatch)
-        return {
-          ok: false,
-          reason: 'conflict',
-          current: { version: prev.version, updatedAt: prev.updatedAt },
-        }
+      const check = guarded(slug, (p) => p.version === ifMatch)
+      if (!check.ok) return check
+      remove(slug)
+      return { ok: true }
+    },
+
+    async deleteIfHash(slug, hash): Promise<DeleteResult> {
+      const check = guarded(slug, (p) => p.contentHash === hash)
+      if (!check.ok) return check
       remove(slug)
       return { ok: true }
     },
@@ -191,10 +256,39 @@ export function createMemoryPagesRepository(
       return remove(slug)
     },
 
+    async outgoingLinks(slug): Promise<OutgoingLink[]> {
+      const id = ids.get(slug)
+      const targets = id === undefined ? [] : [...(links.get(id) ?? [])]
+      return targets
+        .sort()
+        .map((target) => ({ slug: target, exists: pages.has(target) || aliases.has(target) }))
+    },
+
+    async backlinks(slug): Promise<Backlink[]> {
+      const id = ids.get(slug)
+      const names = new Set([slug])
+      for (const [alias, pageId] of aliases) if (id !== undefined && pageId === id) names.add(alias)
+      const found: Backlink[] = []
+      for (const [sourceId, targets] of links) {
+        if (![...targets].some((t) => names.has(t))) continue
+        const source = pages.get(slugOfId(sourceId)!)!
+        found.push({ slug: source.slug, title: source.title })
+      }
+      return found.sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
+    },
+
+    async relinkPages(entries) {
+      for (const { slug, links: targets } of entries) {
+        const id = ids.get(slug)
+        if (id !== undefined) links.set(id, new Set(targets))
+      }
+    },
+
     async destroy() {
       pages.clear()
       ids.clear()
       aliases.clear()
+      links.clear()
     },
 
     dump() {

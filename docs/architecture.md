@@ -36,7 +36,7 @@ Browser (anonymous)                  Browser (authenticated)
 | ------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/core/`   | browser + node | The ONE render engine: line tokenizer + document-level **block pass** (`document.ts` — fenced code, pipe tables as multi-line regions; `cachedDocument` memoises the last pass so the decoration walker, key commands and table controls share one parse per document version), content plugins (each with a static `renderToHTML()`, a DOM-free `decorate()` for the editor, optional pure `keymap` commands and `rewriteLink`; block plugins add a declarative `BlockDef`; one table row splitter `splitRow` in `plugins/table.ts`; pure table commands in `plugins/table-ops.ts`), DOM-free static renderer (`static-renderer.ts`, used by the SSR read path), decoration walker (`decorate.ts`), pure edit helpers (`text-edit.ts`), the CodeMirror 6 editor (`editor.ts` mount, `editor-session-nav.ts` page switching/sessions, `cm6/` view/commands/live preview/widgets/table controls/page sessions/images/theme), DOM-free autosave (`editor-save.ts`), header chrome sync (`editor-chrome-sync.ts`), shortcut table (`shortcuts.ts`), pure formatting (`editor-format.ts`), toolbar + link field, plugin registry, `PageStore` contract, editor stylesheets (`styles.ts`) |
 | `src/client/` | browser        | Editor bootstrap: `main.ts` mounts the editor over `api-page-store.ts` (fetch + versions + last server-confirmed text + conflicts), follows the shown page's live events (`live-sync.ts`) and builds the header actions (Search / All pages / Admin — admins only / sign-out)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `src/server/` | node           | Fastify app: config, auth (OIDC/sessions/role resolver/login gate), DB (pool/migrations/repositories incl. users), render (reader adapter over core static renderer, layout, status documents, title extraction), routes, LRU cache                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `src/server/` | node           | Fastify app: config, auth (OIDC/sessions/role resolver/login gate), DB (pool/migrations/repositories incl. users and OAuth), `pages/` (the one page-write service, the token-API/MCP operations layer, content hash, link extraction, snippets), `oauth/` (authorization-server helpers: config, credentials, CIMD fetcher, bearer verification, CORS, form bodies), render (reader adapter over core static renderer, layout, status documents, title extraction), routes, LRU cache |
 | `src/shared/` | both           | Env-agnostic code: `slug.ts` policy, `roles.ts` (role enum, single source of truth), `url-policy.ts`, `url-helpers.ts`, `dto.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 Boundary rules (enforced by tooling):
@@ -102,7 +102,7 @@ Boundary rules (enforced by tooling):
   `PagesRepository.existing()` query, and renders synchronously with the
   result. Because cached article HTML now depends on OTHER pages' existence,
   `app.ts` `invalidate(slug, change)` clears the whole render cache on page
-  create/delete (`PageWriteChange` from `routes/pages-api.ts`); content-only
+  create/delete (`PageWriteChange` from `pages/page-service.ts`); content-only
   writes keep per-slug eviction. Editor: `EditorOptions.pageExists` is a
   `PageExistenceResolver` (core stays transport-agnostic); the client's
   `link-existence.ts` seeds from the shell embed (`#wn-page.linkExists`,
@@ -411,8 +411,8 @@ Public, no query strings anywhere:
 | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------- | ---- | ----- |
 | `GET /`                                                   | configured home page, else the index listing                                                               | anon ok                         |
 | `GET /all`                                                | index (page list + search form island)                                                                     | anon ok                         |
-| `GET /search`, `GET /search/{terms}`                      | search form + ILIKE results                                                                                | anon ok                         |
-| `GET /admin`                                              | settings form (search, home page, branding, access, Users; bands omitted)                                  | admins (`403` HTML for others)  |
+| `GET /search`, `GET /search/{terms}`                      | search form + ranked fuzzy results with snippets (`PagesRepository.search`)                                | anon ok                         |
+| `GET /admin`                                              | settings form (search, home page, branding, access, Users, OAuth clients, MCP connections; bands omitted)  | admins (`403` HTML for others)  |
 | `GET /edit`, `GET /edit/{slug}`                           | legacy 302s → `/`, `/{slug}`                                                                               | —                               |
 | `GET /{slug}` (catch-all, last)                           | editor shell (editor\|admin) / SSR article (viewer/anon); former slug → 301 to the current one; miss → 404 document (customizable) | mixed (anon reads gate)         |
 | `GET /api/pages`, `GET /api/pages/{slug}`                 | JSON reads + ETags (former slug → 301)                                                                     | anon ok (403 when login-only)   |
@@ -423,6 +423,10 @@ Public, no query strings anywhere:
 | `PUT /api/settings`                                       | instance settings write; `requireSameOrigin` + `requireRole(admin)`                                        | admins                          |
 | `GET/POST /api/themes`, `GET/PUT/DELETE /api/themes/{id}` | theme gallery CRUD (409 deleting the active theme); `requireRole(admin)` (+ `requireSameOrigin` on writes) | admins                          |
 | `PUT /api/users/role`                                     | guarded role change; **strict** Origin (no Origin-less pass)                                               | admins                          |
+| `POST /api/oauth-clients[/rotate\|/delete\|/block]`, `POST /api/oauth-grants/revoke` | OAuth client and connection administration; **strict** Origin (only with `PUBLIC_URL`)  | admins                          |
+| `GET /.well-known/oauth-authorization-server`, `GET\|POST /oauth/authorize`, `POST /oauth/token`, `POST /oauth/revoke` | built-in OAuth 2 authorization server (`routes/oauth-as.ts`; only with `PUBLIC_URL`) | mixed (see `docs/api.md`) |
+| `/api/v1/*`, `GET /.well-known/oauth-protected-resource/api/v1` | token API over the page operations (`routes/api-v1.ts`)                                          | bearer (client credentials)     |
+| `GET\|POST\|DELETE /mcp`, `GET /.well-known/oauth-protected-resource/mcp` | MCP server over the same operations (`routes/mcp.ts`)                                   | bearer (user or machine)        |
 | `POST /api/media`                                         | multipart upload; sniff + size/dimension caps                                                              | editors (`onRequest`)           |
 | `POST /api/media/photos`                                  | PNG-only upload (browser-converted); chunk validation + metadata strip, ≤ 2048 px, `PHOTO_MAX_BYTES`      | editors (`onRequest`)           |
 | `GET /media/{id}`                                         | stored bytes, immutable cache + hardening headers                                                          | anon ok (gated when login-only) |
@@ -437,13 +441,14 @@ shared `validateSlug()` **and** a DB `CHECK` constraint. Nesting is cosmetic:
 no parent must exist; breadcrumbs follow segments, each crumb labelled with
 that page's title (its humanized segment when the page does not exist). First segments
 `api, oidc, edit, search, assets, static, healthz, favicon.ico, icons, media,
-all, admin`
+all, admin, oauth, mcp`
 are reserved.
 
 ### Page moves
 
 A page keeps its identity (`pages.id`) when its slug changes. `POST
-/api/page-moves` (`routes/pages-api.ts`) relocates a page **and its
+/api/page-moves` (`routes/pages-api.ts`; the token API and MCP `move_page`
+reach the same `PageService.move`) relocates a page **and its
 subtree** in one `PagesRepository.move` call — on Postgres a single
 transaction under `pg_try_advisory_xact_lock('wnmv')` (a second concurrent
 move answers "busy" instead of queueing on a pool connection) with `FOR
@@ -497,6 +502,68 @@ re-keys its version, retries once at the new slug and reports `onMoved`
 (→ `EditorInstance.pageMoved`). Navigation follows known/learned aliases via
 `PageStore.canonicalOf`. Moving the configured home page reloads the editor
 (its `homeSlug` option is static).
+
+## Page writes, token API & MCP
+
+**One write path.** Every page write — the editor's session API, the token
+API, MCP, moves — goes through `pages/page-service.ts` (`PageService`). It
+derives the title, enforces the size and blank rules, computes the page's
+outgoing links (`pages/page-links.ts`: a render with a recording
+`pageExists`, relative links under the page's base — the home page's from
+the root), writes through the repository (which stores the SHA-256
+`content_hash` and replaces the page's `page_links` rows in the same
+transaction), and calls the `onWrite` hook (`app.ts` `invalidate`: render
+cache, nav links, live events). Moves rewrite links through the move
+callbacks and re-index every moved or rewritten row under its post-move
+base; a `homeSlug` change re-indexes the old and new home page
+(`settings-api.ts` → `reindexHome`). Backlinks are `page_links` rows whose
+target is the page's slug or one of its aliases.
+
+**One operation set.** `pages/operations.ts` defines what token clients can
+do: zod input schemas (which are also the MCP tool input schemas) and
+functions returning `{ok, value} | {ok:false, error:{code,…}}`. Each
+authorizes first (scope from the token, role from the user or machine
+client), validates, and calls the page service; updates, partial edits and
+deletes go through `updateIfHash`/`deleteIfHash`, so a write based on stale
+content is refused atomically. `routes/api-v1.ts` maps results to HTTP
+(ETag = content hash, `If-Match` → `baseHash`, error code → status);
+`routes/mcp.ts` maps the same results to tool results. A parity test runs one
+scenario through both.
+
+```mermaid
+flowchart LR
+  client[OAuth client] -->|Bearer| api[/api/v1/]
+  client -->|Bearer| mcp[/mcp/]
+  api --> bearer[oauth/bearer.ts verifyBearer]
+  mcp --> bearer
+  bearer --> ops[pages/operations.ts]
+  ops --> svc[pages/page-service.ts]
+  editor[editor session API] --> svc
+  svc --> repo[(PagesRepository)]
+  svc --> inv[onWrite: caches, live events]
+```
+
+**Authorization server.** `routes/oauth-as.ts` issues opaque tokens stored
+as SHA-256 hashes (`OAuthRepository`, `db/oauth-pg.ts` / `db/oauth-memory.ts`,
+one contract suite). Users sign in through the existing OIDC session; the
+consent form is sealed with the session secrets and bound to the user.
+Clients are admin-registered (machine: secret + role + surface; MCP app:
+redirect URIs) or self-described by a Client ID Metadata Document fetched by
+`oauth/cimd.ts` (public addresses only, connection pinned to the checked
+address, total deadline; stored only once a signed-in user reaches consent).
+What a redirect URI may be and how it matches (loopback: any port) lives in
+`oauth/redirect-uris.ts`, shared by the admin API, CIMD and the AS. Every
+token is bound to one resource (`/api/v1` or `/mcp`);
+`oauth/bearer.ts` checks hash, expiry, resource, client state and the
+user's current role on every request, and builds the RFC 6750/9728
+challenges. The MCP route verifies the bearer itself, copies headers set on
+the reply (CORS) to the raw response, then hands the request to the SDK
+(`createMcpHandler` + `toNodeHandler`, one stateless server per request)
+with the actor in `AuthInfo.extra`; per-tool scope challenges come from the
+SDK before a tool runs. Tools advertise the operations' zod schemas but
+leave validation to the operation, so bad input is the same `invalid`
+error on both surfaces. Moves are logged by `PageService` itself. All of it
+is registered only when `PUBLIC_URL` is set.
 
 ## Auth
 
@@ -575,17 +642,28 @@ newlines); `003_settings.sql` adds a `settings(key PK, value, updated_at,
 updated_by)` key/value table for instance settings; `006_themes.sql` adds
 `themes(id, name UNIQUE, description, css ≤ 64 KiB, timestamps)`;
 `007_page_aliases.sql` adds `page_aliases(slug PK CHECK, page_id → pages.id
-ON DELETE CASCADE)` — former slugs of moved pages.
+ON DELETE CASCADE)` — former slugs of moved pages; `008_content_hash.sql`
+adds `pages.content_hash` (SHA-256 hex, written by the repositories);
+`009_page_links.sql` the link index `page_links(source_id → pages.id,
+target_slug)`; `010_search.sql` `pg_trgm`, a generated weighted `search`
+tsvector and GIN indexes on it and on title/slug/content trigrams;
+`011_oauth.sql` `oauth_clients`, `oauth_grants` (remembered consents),
+`oauth_codes`, `oauth_tokens` (hashes only).
 After the SQL files, `db/title-backfill.ts` runs once (recorded as
 `schema_migrations` row `titles-from-first-h1`, under the same advisory lock
 key): it recomputes every stored `pages.title` with the core title rule
 (`core/page-title.ts`: first H1, else humanized slug) without touching
-`version`/`updated_at`.
-`PagesRepository`,
+`version`/`updated_at`; `db/link-backfill.ts` (row `page-links-index`) then
+indexes the links of pages that predate the link index.
+`PagesRepository`, `OAuthRepository`,
 `SettingsRepository` and `ThemesRepository` each have two implementations (`-pg` production, `-memory`
 tests); route tests run against memory, CI also runs the pg suite against a
-service container (`WN_TEST_PG_URL`). The page-move contract runs against
-both (`__tests__/helpers/move-contract.ts`).
+service container (`WN_TEST_PG_URL`). The page-move, content-hash, link
+index, search and OAuth contracts run against both
+(`__tests__/helpers/move-contract.ts`, `pages-contract.ts`,
+`oauth-contract.ts`); the in-memory search approximates Postgres' ranking
+(a `pg_trgm` port without stemming), so only the contract's behaviours are
+guaranteed identical.
 
 ## Test projects
 

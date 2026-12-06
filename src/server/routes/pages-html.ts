@@ -30,6 +30,12 @@ import { editorShellHtml } from '../render/editor-shell'
 import { liveReaderScript } from '../render/live-reader'
 import type { AppSettings } from '../settings'
 import type { ThemeService } from '../themes'
+import { snippetHtml } from '../pages/snippet'
+
+/** Results on one /search page (each carries a ts_headline snippet). */
+const SEARCH_PAGE_LIMIT = 50
+/** Same cap as the APIs' `q`/`query`: long queries cost seconds of ranking. */
+const MAX_SEARCH_TERMS = 200
 
 export interface PageHtmlDeps {
   config: ServerConfig
@@ -454,9 +460,14 @@ export async function registerPageHtmlRoutes(
   // ── Search ───────────────────────────────────────────────────────────────
 
   async function searchResults(terms: string, searchEnabled: boolean) {
-    const items = terms ? await pages.list({ query: terms, limit: 100 }) : []
+    const items = terms ? await pages.search({ query: terms, limit: SEARCH_PAGE_LIMIT }) : []
     const list = items
-      .map((p) => `<li><a href="${escapeHtml(pageUrl(p.slug))}">${escapeHtml(p.title)}</a></li>`)
+      .map(
+        (p) =>
+          `<li><a href="${escapeHtml(pageUrl(p.slug))}">${escapeHtml(p.title)}</a>` +
+          (p.snippet ? `<p class="wn-search-snippet">${snippetHtml(p.snippet)}</p>` : '') +
+          '</li>',
+      )
       .join('\n')
     return `<h1>Search</h1>${searchFormHtml(searchEnabled)}${
       terms
@@ -489,7 +500,15 @@ export async function registerPageHtmlRoutes(
   app.get('/search/*', { preHandler: [gate] }, async (req, reply) => {
     const settings = getSettings()
     const theme = await resolveTheme(req)
-    const terms = decodeURIComponent((req.params as { '*': string })['*']).trim()
+    let terms: string
+    try {
+      terms = decodeURIComponent((req.params as { '*': string })['*']).trim()
+    } catch {
+      return reply.code(400).send({ error: 'malformed search terms' })
+    }
+    if (terms.length > MAX_SEARCH_TERMS) {
+      return reply.code(400).send({ error: 'search terms too long' })
+    }
     const html = layout({
       title: `Search: ${terms}`,
       body: await searchResults(terms, settings.searchEnabled),

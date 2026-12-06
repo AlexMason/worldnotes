@@ -9,8 +9,10 @@ import { createRelyingParty, type OidcRelyingParty } from './auth/oidc'
 import { createPool } from './db/pool'
 import { runMigrations } from './db/migrate'
 import { backfillTitles } from './db/title-backfill'
+import { backfillLinks } from './db/link-backfill'
 import { createPgPagesRepository } from './db/pages-pg'
 import { createPgSettingsRepository } from './db/settings-pg'
+import { createPgOAuthRepository } from './db/oauth-pg'
 import { createPgMediaRepository } from './db/media-pg'
 import { createPgUsersRepository } from './db/users-pg'
 import { createPgThemesRepository } from './db/themes-pg'
@@ -26,6 +28,8 @@ async function main(): Promise<void> {
   if (applied.length) console.warn(`applied migrations: ${applied.join(', ')}`)
   const retitled = await backfillTitles(pool)
   if (retitled) console.warn(`recomputed ${retitled} page title(s) from first H1`)
+  const indexed = await backfillLinks(pool)
+  if (indexed) console.warn(`indexed links of ${indexed} page(s)`)
 
   let relyingParty: OidcRelyingParty | null = null
   if (!config.authDisabled && config.oidc) {
@@ -38,6 +42,7 @@ async function main(): Promise<void> {
     settings: createPgSettingsRepository(pool),
     media: createPgMediaRepository(pool),
     themes: createPgThemesRepository(pool),
+    oauth: createPgOAuthRepository(pool),
     users: createPgUsersRepository(pool, {
       bootstrapAdminSubs: config.bootstrapAdminSubs,
       defaultRole: config.defaultRole,
