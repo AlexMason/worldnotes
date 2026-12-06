@@ -419,6 +419,8 @@ describe('createApiPageStore — move edge cases', () => {
     // The next save goes straight to the latest address with the carried version.
     expect(store.canonicalOf!('a')).toBe('c')
     expect(store.versionOf('c')).toBe(1)
+    // …and the synced baseline travelled with it (the unsaved text did not).
+    expect(store.syncedText('c')).toBe('old')
   })
 
   it('move reports lost sessions and revoked access', async () => {

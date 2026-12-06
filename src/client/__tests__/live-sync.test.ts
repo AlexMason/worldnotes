@@ -248,4 +248,57 @@ describe('createLiveSync', () => {
     expect(t.editor.setContent).toHaveBeenCalledWith('later text')
     warn.mockRestore()
   })
+
+  it('a state arriving during a fetch is evaluated once that fetch ends', async () => {
+    const t = setup()
+    t.live.follow('a')
+    let finish!: () => void
+    t.store.snapshot.mockImplementationOnce(
+      () => new Promise((r) => (finish = () => r(snap('a', 2, 'v2 text')))),
+    )
+    t.stream().emit({ version: 2 })
+    await settle()
+    t.server.set('a', snap('a', 3, 'v3 text'))
+    t.stream().emit({ version: 3 }) // coalesced: no second fetch yet
+    expect(t.store.snapshot).toHaveBeenCalledOnce()
+    finish()
+    await settle()
+    expect(t.editor.setContent.mock.calls.map(([text]) => text)).toEqual(['v2 text', 'v3 text'])
+  })
+
+  it('drops a snapshot when the editor navigated away during the fetch', async () => {
+    const t = setup()
+    t.live.follow('a')
+    let finish!: () => void
+    t.store.snapshot.mockImplementationOnce(
+      () => new Promise((r) => (finish = () => r(snap('a', 2, 'remote text')))),
+    )
+    t.stream().emit({ version: 2 })
+    await settle()
+    t.live.follow('b')
+    finish()
+    await settle()
+    expect(t.store.adopt).not.toHaveBeenCalled()
+    expect(t.deps.conflict).not.toHaveBeenCalled()
+  })
+
+  it('drops a snapshot whose fetch was redirected to another page', async () => {
+    const t = setup()
+    t.live.follow('a')
+    t.server.set('a', snap('elsewhere', 2, 'moved text'))
+    t.stream().emit({ version: 2 })
+    await settle()
+    expect(t.store.adopt).not.toHaveBeenCalled()
+    expect(t.deps.conflict).not.toHaveBeenCalled()
+  })
+
+  it('warns again when a page that came back is deleted again', async () => {
+    const t = setup()
+    t.live.follow('a')
+    t.stream().emit({ version: null })
+    t.stream().emit({ version: 1 }) // recreated (still the version we hold)
+    t.stream().emit({ version: null })
+    await settle()
+    expect(t.editor.notify).toHaveBeenCalledTimes(2)
+  })
 })
