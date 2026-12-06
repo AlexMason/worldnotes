@@ -192,7 +192,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 - [x] 2. Add `GET /api/page-events` (`src/server/routes/page-events.ts`), wire the hub into `app.ts` (`invalidate` → `notify`, `preClose` → `closeAll`), with integration tests over a real socket.
 - [x] 3. Switch reader article HTML and `GET /api/pages/*` to `no-cache` (no 304 on the page API), mix the version into the reader ETag; update and extend the route tests.
 - [x] 4. Add the reader live script (`src/server/render/live-reader.ts`), embed it on reader article pages, with node assertions and happy-dom behavior tests.
-- [ ] 5. Store bookkeeping: `syncedText`, `snapshot`, `adopt`, seed content; `createStoreEvents` "Load theirs" passes the snapshot; update `main.ts` hook; tests.
+- [x] 5. Store bookkeeping: `syncedText`, `snapshot`, `adopt`, seed content; `createStoreEvents` "Load theirs" passes the snapshot; update `main.ts` hook; tests.
 - [ ] 6. Editor: `EditorSave.busy()` and `EditorInstance.isSaving()`, with tests.
 - [ ] 7. Client live sync `src/client/live-sync.ts` wired into `main.ts` (`follow` on mount/navigation/move, `recheck` on save), with tests.
 - [ ] 8. Docs: `docs/api.md` (`/api/page-events`, cache-control changes), `docs/architecture.md` (live updates flow, Caching section).

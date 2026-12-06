@@ -97,11 +97,15 @@ async function main(): Promise<void> {
       },
       // Another tab/editor moved this page; a save followed it — re-key.
       onMoved: (from, to) => instance?.pageMoved(from, to),
-      loadServerContent: (content) => instance?.setContent(content),
+      // "Load theirs": the server copy becomes the synced baseline too.
+      loadServer: (server) => {
+        store.adopt(server)
+        instance?.setContent(server.content)
+      },
     }),
     // Seed the store version from the SSR embed so the first autosave sends
     // the correct If-Match (avoids a needless 428 → refetch → retry).
-    seeded ? [{ slug: cfg.slug, version: embed.version! }] : [],
+    seeded ? [{ slug: cfg.slug, version: embed.version!, content: embed.content ?? '' }] : [],
   )
 
   const editor = createEditor(container, {
