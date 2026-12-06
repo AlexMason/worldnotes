@@ -8,7 +8,7 @@ created: 2026-12-05
 mode: automated
 manual_review: local
 workspace: in-place
-pr: ""
+pr: "https://github.com/AlexMason/worldnotes/pull/34"
 ---
 
 # OAuth 2 API and MCP server for pages (parity), with fuzzy weighted search
