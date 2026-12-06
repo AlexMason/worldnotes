@@ -195,7 +195,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 - [x] 5. Store bookkeeping: `syncedText`, `snapshot`, `adopt`, seed content; `createStoreEvents` "Load theirs" passes the snapshot; update `main.ts` hook; tests.
 - [x] 6. Editor: `EditorSave.busy()` and `EditorInstance.isSaving()`, with tests.
 - [x] 7. Client live sync `src/client/live-sync.ts` wired into `main.ts` (`follow` on mount/navigation/move, `recheck` on save), with tests.
-- [ ] 8. Docs: `docs/api.md` (`/api/page-events`, cache-control changes), `docs/architecture.md` (live updates flow, Caching section).
+- [x] 8. Docs: `docs/api.md` (`/api/page-events`, cache-control changes), `docs/architecture.md` (live updates flow, Caching section).
 
 ## Risks & open questions
 

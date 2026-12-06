@@ -34,7 +34,8 @@ a viewer's write is a 403.
 | Verb                         | Path   | Auth                                                                                                                                                                                     | Notes                                                       |
 | ---------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | `GET /api/pages[?q=&limit=&scope=]` | —      | no¹                                                                                                                                                                                      | list/search (ILIKE over slug, title **and body**), newest first, default limit 100. `scope=name` restricts the search to slug/title (the editor's link-field suggestions use it so body matches can't crowd out pages named like the query) and answers `Cache-Control: no-store`; any other `scope` value is 400 |
-| `GET /api/pages/{slug}`      | —      | no¹                                                                                                                                                                                      | `{slug,title,content,version,updatedAt,updatedBy}` + `ETag`; a **former slug** (alias) answers `301` → `/api/pages/{current}` |
+| `GET /api/pages/{slug}`      | —      | no¹                                                                                                                                                                                      | `{slug,title,content,version,updatedAt,updatedBy}` + `ETag` (the version) and `Cache-Control: public, no-cache` (`private` while gated) — always revalidated, and always answered with the full body: there is no 304, because versions restart at 1 when a page is deleted and recreated; a **former slug** (alias) answers `301` → `/api/pages/{current}` |
+| `GET /api/page-events?slug={slug}` | — | no¹ | **live page events** (Server-Sent Events, `text/event-stream`, `no-store, no-transform`). `event: page` with data `{"version":N}` on connect and after every write that touches the page; `{"version":null}` once it is deleted; `{"version":null,"movedTo":"new/slug"}` once it moved. A `: ping` comment every 25 s keeps proxies from closing the idle stream; `retry: 5000`. One stream follows one page (there is no site-wide feed). 400 on a missing/invalid slug; `503` when the server already holds 1000 streams (the page then simply does not live-update). In-process: with several server instances a stream only sees writes made through its own instance. Not under `/api/pages/*`, which would read it as a slug |
 | `GET /api/pages-exist?slugs=a,b/c` | — | no¹ | link-state lookup → `{exists:{"a":true,"b/c":false}}`. ≤100 comma-separated slugs (400 above); invalid/reserved slugs are omitted (unknown); former slugs (aliases) count as existing; `Cache-Control` like the list. Not under `/api/pages/*`, which would read it as a slug |
 | `GET /api/page-titles?slugs=a,b/c` | — | no¹ | breadcrumb-label lookup → `{titles:{"a":"Stored Title"}}` — only slugs of existing pages appear (aliases and missing pages are omitted). Same cap, validation, `Cache-Control` and placement rule as `/api/pages-exist` |
 | `POST /api/pages`            | editor | body `{slug, content}` — **content required and non-blank** (400 otherwise); the stored title is derived (see Titles below); 409 on exists; 409 `{movedTo}` on a former slug |
@@ -83,8 +84,9 @@ The editor mirrors this: an empty buffer on a never-created page saves with
 zero network; a "Page deleted" toast confirms a blank save; typing again
 (after undo or fresh input) recreates the page via the normal create path.
 Reader caches: a delete invalidates the server-side render cache
-immediately, but anonymous browsers may still serve the deleted page from
-their own `max-age=60` cache for up to a minute before the 404 appears.
+immediately, and reader pages are `no-cache` (always revalidated), so the
+next navigation shows the 404; an open reader tab reloads into it on its own
+(live updates, see HTML routes).
 The reverse is not true: 404 responses themselves are `no-store`, so
 re-enabling a listing (or creating the page) is visible on the very next
 navigation instead of being shadowed by a browser-cached "Page not found".
@@ -403,9 +405,16 @@ already cached publicly-cached stay readable at the cache until they expire
 
 - `GET /{slug}` — **editor/admin**: the editor SPA shell (`no-store`);
   **viewer and anonymous**: server-rendered reading view (`ETag`,
-  `Cache-Control: public, max-age=60, stale-while-revalidate=300`,
-  `Vary: Cookie`, 304 revalidation; viewer shares the anonymous render
-  cache, chrome differs per session). While `requireLogin` is on, anonymous
+  `Cache-Control: public, no-cache` — always revalidated, 304 when
+  unchanged — and `Vary: Cookie`; the ETag mixes in the page version;
+  viewer shares the anonymous render cache, chrome differs per session).
+  **Live updates:** an open page follows `GET /api/page-events` — the
+  reading view through a small inline script that swaps the article,
+  breadcrumbs and title in place (a moved page goes to its new address, a
+  deleted one reloads into the 404); the editor applies a save made
+  elsewhere to a buffer without unsaved changes and otherwise shows the
+  conflict toast (_Load theirs_). Without JavaScript or `EventSource` the
+  reading view is unchanged and static. While `requireLogin` is on, anonymous
   requests to every HTML read route instead get the `403` sign-in document
   (`no-store`). Unknown-but-valid slugs → plain “Page not found”
   404 document, served `Cache-Control: no-store` (a cached 404 is a wrong
