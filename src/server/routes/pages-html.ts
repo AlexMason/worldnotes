@@ -27,6 +27,7 @@ import { INDEX_CACHE_KEY, hashEtag, type RenderCache } from '../cache'
 import { escapeHtml, searchFormHtml } from '../render/layout'
 import type { LayoutOptions } from '../render/layout'
 import { editorShellHtml } from '../render/editor-shell'
+import { liveReaderScript } from '../render/live-reader'
 import type { AppSettings } from '../settings'
 import type { ThemeService } from '../themes'
 
@@ -352,6 +353,8 @@ export async function registerPageHtmlRoutes(
       body: articleHtml,
       trail,
       ...chrome(req.user, getSettings(), navLinks, theme.css),
+      // Live updates: follow this page's saves elsewhere (in place).
+      scripts: liveReaderScript(slug, version),
     })
     // ETag covers article bytes, the page version, the breadcrumb (ancestor
     // titles), the settings revision, the nav links AND the theme CSS: cached

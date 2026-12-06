@@ -8,6 +8,7 @@ import { createMemoryPagesRepository } from '../db/pages-memory'
 import { createMemorySettingsRepository } from '../db/settings-memory'
 import { createMemoryMediaRepository } from '../db/media-memory'
 import { seal } from '../auth/session'
+import { liveReaderScript } from '../render/live-reader'
 import { pngBytes } from './helpers/media-fixtures'
 
 const baseEnv = {
@@ -119,6 +120,24 @@ describe('SSR pages', () => {
       headers: { 'if-none-match': first.headers.etag as string },
     })
     expect(reval.statusCode).toBe(200)
+  })
+
+  it('embeds the live-update script (slug + version) on reader articles only', async () => {
+    await repo.put('live/page', { title: 'L', content: 'x' })
+    const reader = await app.inject({ method: 'GET', url: '/live/page' })
+    expect(reader.body).toContain('/api/page-events?slug=')
+    expect(reader.body).toContain('("live/page",1)')
+    const missing = await app.inject({ method: 'GET', url: '/live/nope' })
+    expect(missing.statusCode).toBe(404)
+    expect(missing.body).not.toContain('/api/page-events')
+    const index = await app.inject({ method: 'GET', url: '/all' })
+    expect(index.body).not.toContain('/api/page-events')
+  })
+
+  it('escapes < in the slug embedded in the live script', () => {
+    const script = liveReaderScript('a</script><script>alert(1)//', 1)
+    expect(script).not.toContain('</script>')
+    expect(script).toContain('"a\\u003c/script>\\u003cscript>alert(1)//"')
   })
 
   it('second read hits cache even when repo drops the page', async () => {
