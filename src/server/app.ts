@@ -46,6 +46,8 @@ import { oauthEndpoints } from './oauth/config'
 import { registerCors } from './oauth/cors'
 import { registerFormBody } from './oauth/form-body'
 import { registerOAuthServer } from './routes/oauth-as'
+import { registerApiV1Routes } from './routes/api-v1'
+import { createPageOperations } from './pages/operations'
 
 /**
  * URL of the client entry script, versioned by its CONTENT. The entry keeps a
@@ -258,16 +260,24 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   })
   await registerPwaRoutes(app, { settings: settingsService })
 
-  // OAuth 2 authorization server (and, later in this file, the token API and
-  // MCP server it protects): only with a configured public origin.
+  // OAuth 2 authorization server and the resources it protects (the token
+  // API here, the MCP server next): only with a configured public origin.
   const publicUrl = deps.config.publicUrl
   if (publicUrl !== null) {
     const endpoints = oauthEndpoints(publicUrl)
+    const oauth = deps.oauth ?? createMemoryOAuthRepository()
+    const now = deps.now ?? Date.now
     registerFormBody(app)
-    registerCors(app, ['/.well-known/oauth-authorization-server', '/oauth/token', '/oauth/revoke'])
+    registerCors(app, [
+      '/.well-known/oauth-authorization-server',
+      '/.well-known/oauth-protected-resource/*',
+      '/oauth/token',
+      '/oauth/revoke',
+      '/api/v1/*',
+    ])
     await registerOAuthServer(app, {
       endpoints,
-      oauth: deps.oauth ?? createMemoryOAuthRepository(),
+      oauth,
       cimd: deps.cimd ?? createCimdFetcher(),
       // Consent forms are sealed like sessions; auth-disabled dev mode may run
       // without session secrets, so it gets a per-process one.
@@ -277,8 +287,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
           : [randomBytes(32).toString('hex')],
       getSettings: () => settingsService.get(),
       authDisabled: deps.config.authDisabled,
-      now: deps.now ?? Date.now,
+      now,
     })
+    const bearer = {
+      endpoints,
+      oauth,
+      users: usersRepo,
+      authDisabled: deps.config.authDisabled,
+      now,
+    }
+    const operations = createPageOperations({ pages: deps.pages, service: pageService })
+    await registerApiV1Routes(app, { bearer, operations })
   }
 
   await registerPageApiRoutes(app, {
