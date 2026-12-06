@@ -1,0 +1,154 @@
+// ─── Editor live sync ────────────────────────────────────────────────────────
+// Follows the shown page's /api/page-events stream and reconciles the editor
+// with saves made elsewhere:
+// - clean buffer (no save pending or in flight, text equals the last
+//   server-confirmed text): adopt the server copy and show it via
+//   `setContent` (a minimal, undoable change that keeps the caret);
+// - unsaved changes: raise the conflict toast WITHOUT adopting the server
+//   version, so the next save still meets the 409 check;
+// - a save pending or in flight: do nothing — its own outcome decides, and
+//   `recheck()` (after every landed save) catches a remote save that landed
+//   right after ours.
+// The stream re-sends the current state on (re)connect, so navigating back
+// to a page held in an in-memory session, or a dropped connection, catches
+// up too.
+
+import type { EditorInstance } from '../core/types'
+import type { LivePageState } from '../shared/dto'
+import type { ApiPageStore, PageSnapshotDto } from './api-page-store'
+
+export interface LiveSyncDeps {
+  store: Pick<ApiPageStore, 'versionOf' | 'syncedText' | 'snapshot' | 'adopt'>
+  editor: () => Pick<EditorInstance, 'getContent' | 'setContent' | 'isSaving' | 'notify'> | null
+  /** The existing conflict toast ("Load theirs"). */
+  conflict(snapshot: PageSnapshotDto): void
+  /** The followed page moved: show it at its new address. */
+  goTo(slug: string): void
+  /** EventSource factory (tests); defaults to the browser's, when present. */
+  eventSource?: (url: string) => EventSource
+}
+
+export interface LiveSync {
+  /** Follow `slug` (no-op when already followed). */
+  follow(slug: string): void
+  /** Re-evaluate the last state received (after a save landed). */
+  recheck(): void
+  close(): void
+}
+
+export function createLiveSync(deps: LiveSyncDeps): LiveSync {
+  const open =
+    deps.eventSource ??
+    (typeof EventSource === 'undefined' ? null : (url: string) => new EventSource(url))
+  let slug: string | null = null
+  let source: EventSource | null = null
+  let latest: LivePageState | null = null
+  let warnedDeleted = false
+  let running = false
+  let rerun = false
+
+  async function step(): Promise<void> {
+    const editor = deps.editor()
+    const page = slug
+    const state = latest
+    if (!editor || page === null || state === null || editor.isSaving()) return
+    const clean = (): boolean => editor.getContent() === deps.store.syncedText(page)
+
+    if (state.version === null) {
+      if (state.movedTo !== undefined) {
+        // Dirty: the pending save follows the move (409 movedTo) on its own.
+        if (clean()) deps.goTo(state.movedTo)
+        return
+      }
+      if (!warnedDeleted && deps.store.versionOf(page) !== null) {
+        warnedDeleted = true
+        editor.notify({
+          id: 'wn-live',
+          message: 'This page was deleted elsewhere.',
+          type: 'warning',
+          duration: 0,
+        })
+      }
+      return
+    }
+
+    if (state.version === deps.store.versionOf(page)) return // up to date (or our own save)
+    const snap = await deps.store.snapshot(page)
+    if (
+      !snap ||
+      slug !== page ||
+      snap.slug !== page ||
+      snap.version === deps.store.versionOf(page) ||
+      editor.isSaving()
+    ) {
+      return
+    }
+    if (clean()) {
+      deps.store.adopt(snap)
+      editor.setContent(snap.content)
+      editor.notify({
+        id: 'wn-live',
+        message: 'Updated with changes from elsewhere',
+        type: 'info',
+        duration: 2000,
+      })
+    } else {
+      deps.conflict(snap)
+    }
+  }
+
+  /** One evaluation at a time; a state arriving meanwhile re-runs it once. */
+  async function evaluate(): Promise<void> {
+    if (running) {
+      rerun = true
+      return
+    }
+    running = true
+    try {
+      do {
+        rerun = false
+        try {
+          await step()
+        } catch (err) {
+          // A failed snapshot fetch: the next state or save re-checks.
+          console.warn('worldnotes: live update failed', err)
+        }
+      } while (rerun)
+    } finally {
+      running = false
+    }
+  }
+
+  return {
+    follow(next) {
+      if (next === slug) return
+      source?.close()
+      source = null
+      slug = next
+      latest = null
+      warnedDeleted = false
+      if (!open) return
+      const followed = next
+      source = open(`/api/page-events?slug=${encodeURIComponent(next)}`)
+      source.addEventListener('page', (e) => {
+        if (slug !== followed) return
+        let state: LivePageState
+        try {
+          state = JSON.parse((e as MessageEvent<string>).data) as LivePageState
+        } catch {
+          return
+        }
+        latest = state
+        if (state.version !== null) warnedDeleted = false
+        void evaluate()
+      })
+    },
+    recheck: () => void evaluate(),
+    close() {
+      source?.close()
+      source = null
+      slug = null
+      latest = null
+    },
+  }
+}

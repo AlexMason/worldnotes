@@ -30,6 +30,12 @@ export interface ApiError {
 }
 
 /**
+ * `event: page` payload of `GET /api/page-events`: the page's current
+ * version, or `null` when it is gone (with `movedTo` when it moved).
+ */
+export type LivePageState = { version: number } | { version: null; movedTo?: string }
+
+/**
  * One site-nav link extracted from the configured nav page (server parses it
  * in `render/nav.ts`; the editor shell embeds the current set per render).
  * `slug` is the resolved page slug so the SPA can navigate without parsing

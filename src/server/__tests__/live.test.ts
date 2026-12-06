@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createLiveHub, type LivePageState } from '../live'
+import { createLiveHub } from '../live'
+import type { LivePageState } from '../../shared/dto'
 import type { PageRecord } from '../db/repository'
 
 /** Scriptable page lookups: `versions` (slug → version), `aliases`. */

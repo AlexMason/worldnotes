@@ -10,7 +10,8 @@
 import type { FastifyInstance } from 'fastify'
 import { requireLoginJson } from '../auth/login-gate'
 import type { AppSettings } from '../settings'
-import type { LiveHub, LivePageState } from '../live'
+import type { LiveHub } from '../live'
+import type { LivePageState } from '../../shared/dto'
 import { validateSlug } from '../../shared/slug'
 
 /** Comment ping interval — under Cloudflare's 100 s idle-connection cutoff. */

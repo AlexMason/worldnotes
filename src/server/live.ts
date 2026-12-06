@@ -8,8 +8,7 @@
 // the order the writes committed.
 
 import type { PagesRepository } from './db/repository'
-
-export type LivePageState = { version: number } | { version: null; movedTo?: string }
+import type { LivePageState } from '../shared/dto'
 
 export const MAX_LIVE_STREAMS = 1000
 

@@ -194,7 +194,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 - [x] 4. Add the reader live script (`src/server/render/live-reader.ts`), embed it on reader article pages, with node assertions and happy-dom behavior tests.
 - [x] 5. Store bookkeeping: `syncedText`, `snapshot`, `adopt`, seed content; `createStoreEvents` "Load theirs" passes the snapshot; update `main.ts` hook; tests.
 - [x] 6. Editor: `EditorSave.busy()` and `EditorInstance.isSaving()`, with tests.
-- [ ] 7. Client live sync `src/client/live-sync.ts` wired into `main.ts` (`follow` on mount/navigation/move, `recheck` on save), with tests.
+- [x] 7. Client live sync `src/client/live-sync.ts` wired into `main.ts` (`follow` on mount/navigation/move, `recheck` on save), with tests.
 - [ ] 8. Docs: `docs/api.md` (`/api/page-events`, cache-control changes), `docs/architecture.md` (live updates flow, Caching section).
 
 ## Risks & open questions
@@ -212,6 +212,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 - 2026-12-05 (minor): the route subscribes *before* hijacking (not after) so a full hub can still answer a normal `503`; the hub delivers the initial state asynchronously, after the stream head is written.
 - 2026-12-05 (amendment, agreed with the user): dropped the `GET /api/pages/*` 304 path from Decision 13, Design, Testing and steps 3 and 8. The endpoint's ETag is the bare version, which restarts at 1 when a page is deleted and recreated; a 304 could then hand a browser's cached copy of the deleted page to the editor under a valid version, and its next save would silently overwrite the new page.
 - 2026-12-05 (minor): `createEditorSave` now calls `onSave` after the finished save leaves the in-flight set (it used to run inside it), so `isSaving()` is already false when the live-sync re-check runs from `onSave`. An exception thrown by `onSave` no longer counts as a failed save.
+- 2026-12-05 (minor): `LivePageState` lives in `src/shared/dto.ts` (wire format shared by the server hub/route and `live-sync.ts`) instead of `src/server/live.ts`, so the client does not import server code.
 
 ## Review
 
