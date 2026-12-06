@@ -56,7 +56,7 @@ An open page, in the editor or the reader, picks up saves, deletes and moves mad
 | 10 | Event arriving while a save is pending or in flight is recorded, not acted on; after every save settles the client re-checks the last seen version | Act immediately | The pending save's own outcome (success, or 409 → existing conflict path) is authoritative; the re-check catches a remote save that landed right after ours. |
 | 11 | Editor `movedTo` on a clean buffer → `location.replace(new URL)`; dirty → nothing (the pending save follows the move via the existing `409 {movedTo}` path) | Re-key in place via `pageMoved` | The store's alias map is private; a reload at the new address is the simplest correct state. |
 | 12 | Editor `version: null` (deleted elsewhere) → warning toast "This page was deleted elsewhere."; buffer kept | Clear the buffer | The existing PUT-404 → recreate path already handles a later save. |
-| 13 | Reader article HTML and `GET /api/pages/*` → `no-cache` (public/private via `cacheControlFor`); `GET /api/pages/*` answers `304` on a matching `If-None-Match` | Keep `max-age=60, swr=300` | User choice; link navigation and in-SPA loads never show a stale copy; 304s keep it cheap. |
+| 13 | Reader article HTML → `public, no-cache` (304 revalidation kept); `GET /api/pages/*` → `no-cache` (public/private via `cacheControlFor`) with **no** 304 path (amended 2026-12-05) | Keep `max-age=60, swr=300`; a 304 on the version ETag | User choice; link navigation and in-SPA loads never show a stale copy. The page API's ETag is the bare version, which restarts at 1 after delete + recreate, so a 304 could revive a deleted page's text under a valid version. |
 | 14 | Reader ETag mixes in the page version | Content-only ETag | A version bump with identical bytes must still revalidate to the document that embeds the new version. |
 | 15 | Live client logic in a new `src/client/live-sync.ts` with an injectable `EventSource` factory and navigation function; reader script is a hand-written string constant in `src/server/render/live-reader.ts` (like `SW_REGISTER_SCRIPT`) | `fn.toString()` of a TS function | Bundler/tsx transforms can rewrite function source; the existing inline scripts are hand-written strings. |
 | 16 | The in-flight F5 symptom is not chased further; mitigations are Decision 13 plus the connect-time state check (Decision 4) | Further production forensics | Not reproducible on `main`; no production notes available. |
@@ -116,7 +116,7 @@ export function createLiveHub(deps: { pages: Pick<PagesRepository, 'get' | 'reso
 ### Server: caching (Decision 13/14)
 
 - `pages-html.ts`: `MAX_AGE` → `'public, no-cache'`; the `respond` 304 shortcut is unchanged. Reader ETag input gains `page.version` (`PageCacheValue` gains `version: number`).
-- `pages-api.ts` `GET /api/pages/*`: `cache-control` → `cacheControlFor(gated, 'public, no-cache')`; `if-none-match === etagOf(version)` → `304` (headers `etag`, `cache-control`, `vary` as on 200).
+- `pages-api.ts` `GET /api/pages/*`: `cache-control` → `cacheControlFor(gated, 'public, no-cache')`; no 304 path (Decision 13): the full body is returned on every request.
 
 ### Server: reader live script `src/server/render/live-reader.ts`
 
@@ -171,7 +171,7 @@ Unit and integration via Vitest (`npm test`); coverage via `npm run test:coverag
 
 - `src/server/__tests__/live.test.ts` (node): initial state on subscribe (`{version}`, `{version:null}`, `{version:null,movedTo}`); notify fans out to all subscribers of the slug only; notify without subscribers does no lookup; per-slug ordering with a deliberately slow first lookup; cap returns null at `MAX_LIVE_STREAMS` (cap injectable for the test); unsubscribe; `closeAll`; lookup failure logged, chain continues.
 - `src/server/__tests__/page-events.test.ts` (node, `app.listen({ port: 0 })` + streaming `fetch`): headers (`text/event-stream`, `no-store, no-transform`); initial event; PUT → new version; DELETE → `version:null`; move → `movedTo` on the old slug and a new version on a rewritten page; invalid slug → 400; login-only + anonymous → 403; over cap → 503; `app.close()` resolves with a stream open; heartbeat with a shortened `HEARTBEAT_MS` (fake timers not used across a socket; the interval is a dependency).
-- `pages-html.test.ts` / `page-moves-html.test.ts` / `pages-api.test.ts`: update `max-age=60` assertions to `no-cache`; new: reader 200 embeds the live script with slug + version; ETag changes when only the version changes; `GET /api/pages/*` with matching `If-None-Match` → 304, stale tag → 200.
+- `pages-html.test.ts` / `pages-api.test.ts`: update `max-age=60` assertions to `no-cache`; new: reader 200 embeds the live script with slug + version (step 4); reader ETag changes when only the version changes; `GET /api/pages/*` answers 200 with the full body even when `If-None-Match` matches.
 - `src/client/__tests__/live-reader-script.test.ts` (dom project: the script needs `DOMParser`/`EventSource`; it imports the DOM-free `src/server/render/live-reader.ts`): evaluates the script string with a fake `EventSource` and stubbed `fetch`; asserts article/crumbs/title swap, same-version no-op, `movedTo` → `location.replace` target, `null` → reload, failed fetch leaves the DOM intact. A node assertion checks the returned string escapes `<` in the embedded slug.
 - `api-page-store.test.ts`: `syncedText` after load/seed/save/conflict/blank-delete/move; `adopt`; `snapshot` leaves versions untouched.
 - `chrome.test.ts`: "Load theirs" calls `loadServer` with the snapshot.
@@ -190,12 +190,12 @@ Manual test steps (after deploy, `manual_review: deployed`):
 
 - [x] 1. Add the in-process live hub `src/server/live.ts` with its unit tests.
 - [x] 2. Add `GET /api/page-events` (`src/server/routes/page-events.ts`), wire the hub into `app.ts` (`invalidate` → `notify`, `preClose` → `closeAll`), with integration tests over a real socket.
-- [ ] 3. Switch reader article HTML and `GET /api/pages/*` to `no-cache`, add the `GET /api/pages/*` 304 path, mix the version into the reader ETag; update and extend the route tests.
+- [ ] 3. Switch reader article HTML and `GET /api/pages/*` to `no-cache` (no 304 on the page API), mix the version into the reader ETag; update and extend the route tests.
 - [ ] 4. Add the reader live script (`src/server/render/live-reader.ts`), embed it on reader article pages, with node assertions and happy-dom behavior tests.
 - [ ] 5. Store bookkeeping: `syncedText`, `snapshot`, `adopt`, seed content; `createStoreEvents` "Load theirs" passes the snapshot; update `main.ts` hook; tests.
 - [ ] 6. Editor: `EditorSave.busy()` and `EditorInstance.isSaving()`, with tests.
 - [ ] 7. Client live sync `src/client/live-sync.ts` wired into `main.ts` (`follow` on mount/navigation/move, `recheck` on save), with tests.
-- [ ] 8. Docs: `docs/api.md` (`/api/page-events`, cache-control changes, 304 on page GET), `docs/architecture.md` (live updates flow, Caching section).
+- [ ] 8. Docs: `docs/api.md` (`/api/page-events`, cache-control changes), `docs/architecture.md` (live updates flow, Caching section).
 
 ## Risks & open questions
 
@@ -210,6 +210,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 
 - 2026-12-05 (minor): `LiveHub.subscribe` takes an optional third argument `close` — the hub has to end each stream itself for `closeAll` to close every stream as designed. `LiveHubDeps` also takes `maxStreams` (default `MAX_LIVE_STREAMS`), the injection point the Testing section asks for.
 - 2026-12-05 (minor): the route subscribes *before* hijacking (not after) so a full hub can still answer a normal `503`; the hub delivers the initial state asynchronously, after the stream head is written.
+- 2026-12-05 (amendment, agreed with the user): dropped the `GET /api/pages/*` 304 path from Decision 13, Design, Testing and steps 3 and 8. The endpoint's ETag is the bare version, which restarts at 1 when a page is deleted and recreated; a 304 could then hand a browser's cached copy of the deleted page to the editor under a valid version, and its next save would silently overwrite the new page.
 
 ## Review
 
