@@ -74,18 +74,28 @@ export function createApiPageStore(
 ): ApiPageStore {
   const versions = new Map<string, number>()
   // Last server-confirmed text per page: what "no unsaved changes" means.
+  // Written only through track/forget/rekey so the two maps never disagree.
   const synced = new Map<string, string>()
-  for (const { slug, version, content } of seed) {
-    versions.set(normalize(slug), version)
-    synced.set(normalize(slug), content)
+
+  /** The server holds `page` at `version` with `text`. */
+  function track(page: string, version: number, text: string): void {
+    versions.set(page, version)
+    synced.set(page, text)
   }
+
+  /** Nothing is known about `page` any more (deleted, or rewritten elsewhere). */
+  function forget(page: string): void {
+    versions.delete(page)
+    synced.delete(page)
+  }
+
+  for (const { slug, version, content } of seed) track(normalize(slug), version, content)
 
   /** A page now lives at `to`: carry its tracked version and synced text. */
   function rekey(from: string, to: string): void {
     const version = versions.get(from)
     const text = synced.get(from)
-    versions.delete(from)
-    synced.delete(from)
+    forget(from)
     if (version !== undefined) versions.set(to, version)
     if (text !== undefined) synced.set(to, text)
   }
@@ -197,8 +207,7 @@ export function createApiPageStore(
   ): Promise<void> {
     if (!created) return
     if ('movedTo' in created) return followMove(page, created.movedTo, content, hops)
-    versions.set(page, created.snapshot.version)
-    synced.set(page, created.existed ? created.snapshot.content : content)
+    track(page, created.snapshot.version, created.existed ? created.snapshot.content : content)
     if (created.existed) {
       // Slug already existed — our content was NOT written. Surface a
       // conflict (with the live snapshot) instead of a false "Saved".
@@ -228,8 +237,7 @@ export function createApiPageStore(
       // so the next non-blank save recreates the page — unless a newer
       // save for this page has since started (it owns the map now).
       if (isLatestSave(page, token)) {
-        versions.delete(page)
-        synced.delete(page)
+        forget(page)
         events.onDeleted?.(page)
       }
       return
@@ -239,10 +247,7 @@ export function createApiPageStore(
       if (blank) {
         // Page already gone (deleted elsewhere) — a blank PUT must not
         // recreate it. Forget the stale version, quietly.
-        if (isLatestSave(page, token)) {
-          versions.delete(page)
-          synced.delete(page)
-        }
+        if (isLatestSave(page, token)) forget(page)
         return
       }
       // deleted underneath us — recreate
@@ -258,10 +263,7 @@ export function createApiPageStore(
       const currentVersion = body?.current?.version ?? null
       if (currentVersion !== null) versions.set(page, currentVersion)
       const server = await fetchSnapshot(page)
-      if (server) {
-        versions.set(page, server.version)
-        synced.set(page, server.content)
-      }
+      if (server) track(page, server.version, server.content)
       events.onConflict(page, server)
       return
     }
@@ -285,10 +287,7 @@ export function createApiPageStore(
         if (!res.ok) {
           const snap = await fetchSnapshot(page)
           events.onConflict(page, snap)
-          if (snap) {
-            versions.set(page, snap.version)
-            synced.set(page, snap.content)
-          }
+          if (snap) track(page, snap.version, snap.content)
           return
         }
       }
@@ -297,8 +296,7 @@ export function createApiPageStore(
     if (!res.ok) throw new Error(`save failed: ${res.status}`)
 
     const saved = (await res.json()) as PageSnapshotDto
-    versions.set(page, saved.version)
-    synced.set(page, content)
+    track(page, saved.version, content)
     events.onSaved?.(page, content)
   }
 
@@ -314,8 +312,7 @@ export function createApiPageStore(
     snapshot: (page) => fetchSnapshot(canonical(page)),
 
     adopt(snapshot) {
-      versions.set(snapshot.slug, snapshot.version)
-      synced.set(snapshot.slug, snapshot.content)
+      track(snapshot.slug, snapshot.version, snapshot.content)
     },
 
     canonicalOf: canonical,
@@ -342,8 +339,7 @@ export function createApiPageStore(
       // A former slug's GET is redirected to the live page: its `slug` says
       // where the page lives now.
       if (snapshot.slug !== page) rememberMove(page, snapshot.slug)
-      versions.set(snapshot.slug, snapshot.version)
-      synced.set(snapshot.slug, snapshot.content)
+      track(snapshot.slug, snapshot.version, snapshot.content)
       return snapshot.content
     },
 
@@ -373,10 +369,7 @@ export function createApiPageStore(
       // Rewritten pages got new versions server-side; the surface reloads
       // them (load() records the fresh version) before saving again.
       const rewritten = body.rewritten ?? []
-      for (const slug of rewritten) {
-        versions.delete(slug)
-        synced.delete(slug)
-      }
+      for (const slug of rewritten) forget(slug)
       return { ok: true, moved: body.moved, rewritten }
     },
   }
