@@ -407,6 +407,8 @@ async function mountEditor(
       })
     },
 
+    isSaving: () => save.busy(),
+
     undo: () => undo(view),
 
     redo: () => redo(view),

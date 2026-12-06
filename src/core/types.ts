@@ -578,6 +578,8 @@ export interface EditorInstance {
   getTrail(): string[]
   getContent(): string
   setContent(content: string): void
+  /** True while a save of the editor's text is pending (debounce) or in flight. */
+  isSaving(): boolean
   /**
    * Undo the last change and restore the previous content.
    * @returns true if an undo was performed
