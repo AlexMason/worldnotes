@@ -33,7 +33,6 @@ export interface LiveSync {
   follow(slug: string): void
   /** Re-evaluate the last state received (after a save landed). */
   recheck(): void
-  close(): void
 }
 
 export function createLiveSync(deps: LiveSyncDeps): LiveSync {
@@ -144,11 +143,5 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
       })
     },
     recheck: () => void evaluate(),
-    close() {
-      source?.close()
-      source = null
-      slug = null
-      latest = null
-    },
   }
 }
