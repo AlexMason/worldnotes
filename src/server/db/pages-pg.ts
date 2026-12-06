@@ -435,15 +435,18 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
     },
 
     async backlinks(slug): Promise<Backlink[]> {
+      // `= ANY(ARRAY(...))` keeps page_links_target_idx usable; an
+      // `= $1 OR IN (subquery)` filter scans the whole link table.
       const res = await pool.query(
         `SELECT s.slug, s.title FROM pages s
-          WHERE EXISTS (
-                  SELECT 1 FROM page_links l
-                   WHERE l.source_id = s.id
-                     AND (l.target_slug = $1
-                          OR l.target_slug IN (SELECT a.slug FROM page_aliases a
-                                                 JOIN pages p ON p.id = a.page_id
-                                                WHERE p.slug = $1)))
+          WHERE s.id IN (
+                  SELECT l.source_id FROM page_links l
+                   WHERE l.target_slug = ANY (ARRAY(
+                           SELECT $1::text
+                           UNION ALL
+                           SELECT a.slug FROM page_aliases a
+                             JOIN pages p ON p.id = a.page_id
+                            WHERE p.slug = $1)))
           ORDER BY s.slug COLLATE "C"`,
         [slug],
       )
