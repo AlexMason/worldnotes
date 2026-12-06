@@ -4,6 +4,7 @@
 // blocked, and with the CURRENT role of its user (a demotion takes effect on
 // the next request). Session cookies play no part here.
 
+import type { FastifyReply } from 'fastify'
 import type { UsersRepository } from '../db/users-repository'
 import type { Actor } from '../pages/operations'
 import type { OAuthRepository, OAuthToken, Surface } from './repository'
@@ -19,9 +20,22 @@ export interface BearerDeps {
   now: () => number
 }
 
-export type BearerResult =
-  | { ok: true; actor: Actor; token: OAuthToken }
-  | { ok: false; challenge: string; error: 'invalid_request' | 'invalid_token' | null }
+export interface BearerFailure {
+  ok: false
+  challenge: string
+  error: 'invalid_request' | 'invalid_token' | null
+}
+
+export type BearerResult = { ok: true; actor: Actor; token: OAuthToken } | BearerFailure
+
+/** Answer a failed bearer check: 400 for a malformed header, else 401; always the challenge. */
+export function sendBearerFailure(reply: FastifyReply, failure: BearerFailure): FastifyReply {
+  return reply
+    .code(failure.error === 'invalid_request' ? 400 : 401)
+    .header('www-authenticate', failure.challenge)
+    .header('cache-control', 'no-store')
+    .send({ error: failure.error ?? 'unauthorized' })
+}
 
 /** RFC 9728 metadata URL of a surface (path-aware form). */
 export function resourceMetadataUrl(endpoints: OAuthEndpoints, surface: Surface): string {

@@ -152,6 +152,9 @@ async function script(d: Driver): Promise<unknown[]> {
   await run(d.get('nope'))
   await run(d.create('Bad Slug!', 'x'))
   await run(d.update('moved/child', '', hashOf(await d.get('moved/child'))))
+  // Input the advertised schemas reject: the operation's own `invalid`, same message.
+  await run(d.search('x'.repeat(201)))
+  await run(d.update('moved/child', 'x', 'nothex'))
   return steps.map((s) => normalize(s, d.prefix))
 }
 
@@ -202,6 +205,8 @@ describe('API / MCP parity', () => {
       'moved',
       true,
       'not_found',
+      'invalid',
+      'invalid',
       'invalid',
       'invalid',
     ])

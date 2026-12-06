@@ -159,6 +159,12 @@ export interface PageOperations {
 
 const fail = <T>(error: OpError): OpResult<T> => ({ ok: false, error })
 
+/** An error as both surfaces send it: `{error: code, …fields}`. */
+export function errorBody(error: OpError): Record<string, unknown> {
+  const { code, ...fields } = error
+  return { error: code, ...fields }
+}
+
 function view(record: PageRecord, redirectedFrom?: string): PageView {
   return {
     slug: record.slug,
@@ -254,10 +260,12 @@ export function createPageOperations(deps: {
       if (no) return fail(no)
       const p = parse(inputs.listPages, input)
       if (!p.ok) return p
-      const { prefix, depth, cursor, limit } = p.data
-      if (prefix !== undefined) {
-        const s = slugOf(prefix)
+      const { depth, cursor, limit } = p.data
+      let prefix: string | undefined
+      if (p.data.prefix !== undefined) {
+        const s = slugOf(p.data.prefix)
         if (!s.ok) return s
+        prefix = s.slug // `lore/` and `/lore` mean `lore`
       }
       // One extra row tells whether another page of results exists.
       const rows = await pages.list({ prefix, depth, after: cursor, limit: limit + 1 })

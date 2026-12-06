@@ -114,7 +114,7 @@ describe('/api/v1', () => {
       }
     })
 
-    it('stops honoring tokens of a deleted or blocked client', async () => {
+    it('stops honoring tokens of a deleted client', async () => {
       await oauth.deleteClient('wnc_bot')
       expect((await call('GET', '/api/v1/pages', { token })).statusCode).toBe(401)
     })

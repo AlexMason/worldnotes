@@ -9,9 +9,11 @@
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { Actor, OpError, OpResult, PageOperations } from '../pages/operations'
+import { errorBody } from '../pages/operations'
 import {
   insufficientScope,
   protectedResourceMetadata,
+  sendBearerFailure,
   verifyBearer,
   type BearerDeps,
 } from '../oauth/bearer'
@@ -51,11 +53,7 @@ export async function registerApiV1Routes(app: FastifyInstance, deps: ApiV1Deps)
   async function authenticate(req: FastifyRequest, reply: FastifyReply): Promise<Actor | null> {
     const result = await verifyBearer(deps.bearer, req.headers.authorization, 'api')
     if (result.ok) return result.actor
-    await reply
-      .code(result.error === 'invalid_request' ? 400 : 401)
-      .header('www-authenticate', result.challenge)
-      .header('cache-control', 'no-store')
-      .send({ error: result.error ?? 'unauthorized' })
+    await sendBearerFailure(reply, result)
     return null
   }
 
@@ -68,12 +66,12 @@ export async function registerApiV1Routes(app: FastifyInstance, deps: ApiV1Deps)
       }
       return reply.code(status).send(value)
     }
-    const { code, ...fields } = result.error
-    if (result.error.code === 'forbidden' && result.error.reason === 'scope') {
-      reply.header('www-authenticate', insufficientScope(endpoints, 'api', result.error.needed))
+    const { error } = result
+    if (error.code === 'forbidden' && error.reason === 'scope') {
+      reply.header('www-authenticate', insufficientScope(endpoints, 'api', error.needed))
     }
-    if (result.error.code === 'conflict') reply.header('etag', `"${result.error.current.hash}"`)
-    return reply.code(STATUS[code]).send({ error: code, ...fields })
+    if (error.code === 'conflict') reply.header('etag', `"${error.current.hash}"`)
+    return reply.code(STATUS[error.code]).send(errorBody(error))
   }
 
   /** Run an operation for the authenticated caller. */

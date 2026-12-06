@@ -15,13 +15,15 @@ import {
   McpServer,
   createMcpHandler,
   type ScopeChallengeHandler,
+  type StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server'
 import { toNodeHandler } from '@modelcontextprotocol/node'
 import type { Actor, OpResult, PageOperations } from '../pages/operations'
-import { inputs } from '../pages/operations'
+import { errorBody, inputs } from '../pages/operations'
 import {
   protectedResourceMetadata,
   resourceMetadataUrl,
+  sendBearerFailure,
   verifyBearer,
   type BearerDeps,
 } from '../oauth/bearer'
@@ -44,12 +46,21 @@ function needs(scope: Scope): ScopeChallengeHandler {
       : { scopes: [scope], errorDescription: `this operation needs ${scope}` }
 }
 
+/**
+ * Advertise `schema` to clients but accept any arguments: the operation
+ * parses them itself, so bad input fails with the same `{error: "invalid"}`
+ * as on /api/v1 (and after the role check, as there) instead of the SDK's
+ * plain-text validation error.
+ */
+function advertised<Input>(
+  schema: StandardSchemaWithJSON<Input>,
+): StandardSchemaWithJSON<Input, unknown> {
+  return { '~standard': { ...schema['~standard'], validate: (value: unknown) => ({ value }) } }
+}
+
 /** A tool result: the operation's value, or its error as a tool error. */
 function toolResult<T>(result: OpResult<T>) {
-  const payload = (
-    result.ok ? result.value : { error: result.error.code, ...result.error }
-  ) as Record<string, unknown>
-  if (!result.ok) delete payload.code
+  const payload = (result.ok ? result.value : errorBody(result.error)) as Record<string, unknown>
   return {
     content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
     structuredContent: payload,
@@ -78,7 +89,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       description:
         'List pages in slug order. With `prefix`, only pages below that slug (`depth: 1` for direct ' +
         'children). Pass `nextCursor` back as `cursor` for the next page of results.',
-      inputSchema: inputs.listPages,
+      inputSchema: advertised(inputs.listPages),
       annotations: read,
       scopeChallenge: needs(SCOPE_READ),
     },
@@ -91,7 +102,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       description:
         'Ranked, typo-tolerant search over titles (weighted higher) and content. Returns slugs, ' +
         'titles and short snippets.',
-      inputSchema: inputs.searchPages,
+      inputSchema: advertised(inputs.searchPages),
       annotations: read,
       scopeChallenge: needs(SCOPE_READ),
     },
@@ -104,7 +115,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       description:
         "A page's markdown, title and `hash` (needed to change it). A former slug resolves to the " +
         'page it moved to (`redirectedFrom`).',
-      inputSchema: inputs.getPage,
+      inputSchema: advertised(inputs.getPage),
       annotations: read,
       scopeChallenge: needs(SCOPE_READ),
     },
@@ -116,7 +127,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       title: 'Page links',
       description:
         'Internal links of a page (`outgoing`, with whether each target exists) and the pages linking to it (`backlinks`).',
-      inputSchema: inputs.getPageLinks,
+      inputSchema: advertised(inputs.getPageLinks),
       annotations: read,
       scopeChallenge: needs(SCOPE_READ),
     },
@@ -128,7 +139,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       title: 'Create a page',
       description:
         'Create a new page with markdown content (not blank). Fails with "exists" if the slug is taken.',
-      inputSchema: inputs.createPage,
+      inputSchema: advertised(inputs.createPage),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -146,7 +157,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       description:
         "Replace a page's whole content. `baseHash` must be the `hash` you read; prefer edit_page " +
         'for small changes.',
-      inputSchema: inputs.updatePage,
+      inputSchema: advertised(inputs.updatePage),
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -164,7 +175,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       description:
         'Append text (`{op:"append", text}`) or replace one exact passage (`{op:"replace", find, ' +
         'replace}` — `find` must occur exactly once). `baseHash` must be the `hash` you read.',
-      inputSchema: inputs.editPage,
+      inputSchema: advertised(inputs.editPage),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -180,7 +191,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
     {
       title: 'Delete a page',
       description: 'Delete a page. `baseHash` must be the `hash` of the content being deleted.',
-      inputSchema: inputs.deletePage,
+      inputSchema: advertised(inputs.deletePage),
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -198,7 +209,7 @@ function buildServer(ops: PageOperations, actor: Actor, version: string): McpSer
       description:
         'Give a page (and every page below it) a new slug. Links to the moved pages are rewritten ' +
         'everywhere and the old slugs keep redirecting.',
-      inputSchema: inputs.movePage,
+      inputSchema: advertised(inputs.movePage),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -234,13 +245,7 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): Pr
     url: '/mcp',
     handler: async (req, reply) => {
       const verified = await verifyBearer(deps.bearer, req.headers.authorization, 'mcp')
-      if (!verified.ok) {
-        return reply
-          .code(verified.error === 'invalid_request' ? 400 : 401)
-          .header('www-authenticate', verified.challenge)
-          .header('cache-control', 'no-store')
-          .send({ error: verified.error ?? 'unauthorized' })
-      }
+      if (!verified.ok) return sendBearerFailure(reply, verified)
       const { token, actor } = verified
       const auth = {
         token: (req.headers.authorization ?? '').replace(/^Bearer +/i, ''),
@@ -250,6 +255,11 @@ export async function registerMcpRoutes(app: FastifyInstance, deps: McpDeps): Pr
         resource: new URL(endpoints.resources.mcp),
         resourceMetadataUrl: metadataUrl,
         extra: { actor },
+      }
+      // Headers set through `reply` (CORS) are written only by reply.send;
+      // the SDK answers on the raw response, so hand them over first.
+      for (const [name, value] of Object.entries(reply.getHeaders())) {
+        if (value !== undefined) reply.raw.setHeader(name, value)
       }
       reply.hijack()
       try {

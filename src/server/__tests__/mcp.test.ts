@@ -43,6 +43,32 @@ describe('/mcp', () => {
     expect(wrong.headers.get('www-authenticate')).toContain('error="invalid_token"')
   })
 
+  it('lets browser-based clients read successful responses (CORS)', async () => {
+    const token = await grantToken(s.oauth, s.origin, { surface: 'mcp', role: 'editor' })
+    const res = await fetch(`${s.origin}/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${token}`,
+        origin: 'https://app.example',
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'browser', version: '1' },
+        },
+      }),
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('access-control-allow-origin')).toBe('*')
+    await res.body?.cancel()
+  })
+
   it('serves the page tools and advertises the client-credentials extension', async () => {
     const token = await grantToken(s.oauth, s.origin, { surface: 'mcp', role: 'editor' })
     const client = await mcpClient(s.origin, token)
