@@ -121,24 +121,29 @@ export async function registerOAuthServer(
     status = 200,
   ) {
     const s = deps.getSettings()
-    return reply
-      .code(status)
-      .header('content-type', 'text/html; charset=utf-8')
-      .header('cache-control', 'no-store')
-      .header('x-frame-options', 'DENY')
-      .header('content-security-policy', "frame-ancestors 'none'")
-      .header('referrer-policy', 'no-referrer')
-      .send(
-        renderLayout({
-          title,
-          body,
-          user: req.user,
-          authDisabled: deps.authDisabled,
-          searchEnabled: false,
-          allPagesEnabled: false,
-          siteName: s.siteName,
-        }),
-      )
+    return (
+      reply
+        .code(status)
+        .header('content-type', 'text/html; charset=utf-8')
+        .header('cache-control', 'no-store')
+        .header('x-frame-options', 'DENY')
+        .header('content-security-policy', "frame-ancestors 'none'")
+        // Not `no-referrer`: under it browsers send `Origin: null` on the
+        // consent form's POST, which the same-origin check must refuse.
+        // `same-origin` still keeps the page URL from the app's redirect target.
+        .header('referrer-policy', 'same-origin')
+        .send(
+          renderLayout({
+            title,
+            body,
+            user: req.user,
+            authDisabled: deps.authDisabled,
+            searchEnabled: false,
+            allPagesEnabled: false,
+            siteName: s.siteName,
+          }),
+        )
+    )
   }
 
   /** The request cannot be answered at the client's redirect URI. */

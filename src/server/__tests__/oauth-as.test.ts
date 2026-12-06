@@ -279,6 +279,8 @@ describe('OAuth authorization server', () => {
     expect(consent.statusCode).toBe(200)
     expect(consent.headers['cache-control']).toBe('no-store')
     expect(consent.headers['content-security-policy']).toContain("frame-ancestors 'none'")
+    // A browser posting the consent form under `no-referrer` sends `Origin: null`.
+    expect(consent.headers['referrer-policy']).toBe('same-origin')
     expect(consent.body).toContain('Connect App app-1?')
     expect(consent.body).toContain('<code>localhost:7777</code>')
     expect(consent.body).toContain('only returns to programs on your own computer')
