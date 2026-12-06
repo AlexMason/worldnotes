@@ -3,7 +3,7 @@ issue: 33
 title: OAuth 2 API and MCP server for pages (parity), with fuzzy weighted search
 type: feature
 branch: feature/33-oauth-api-mcp
-status: implemented
+status: in-review
 created: 2026-12-05
 mode: automated
 manual_review: local
