@@ -89,6 +89,20 @@ describe('pages API', () => {
       expect(res.statusCode).toBe(200)
       expect(res.json()).toMatchObject({ slug: 'blog/post', content: 'hello', version: 1 })
       expect(res.headers.etag).toBe('"1"')
+      expect(res.headers['cache-control']).toBe('public, no-cache')
+    })
+
+    it('answers the full body even when If-None-Match matches (no 304)', async () => {
+      // A recreated page restarts at version 1: a cached "1" body may be the
+      // deleted page's, so a 304 could revive its text under a valid version.
+      await repo.put('page', { title: 'P', content: 'new incarnation' })
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/pages/page',
+        headers: { 'if-none-match': '"1"' },
+      })
+      expect(res.statusCode).toBe(200)
+      expect(res.json().content).toBe('new incarnation')
     })
 
     it('404s for unknown slugs and 400s for invalid ones', async () => {

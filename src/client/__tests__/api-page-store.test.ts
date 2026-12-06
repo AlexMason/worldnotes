@@ -67,6 +67,8 @@ describe('createApiPageStore', () => {
     expect((put.init?.headers as Record<string, string>)['if-match']).toBe('"1"')
     expect(store.versionOf('a')).toBe(2)
     expect(onSaved).toHaveBeenCalledWith('a', 'x')
+    // The saved text is the new synced baseline (load set the old one).
+    expect(store.syncedText('a')).toBe('x')
   })
 
   it('save surfaces 409 conflicts with the server snapshot', async () => {
@@ -88,6 +90,8 @@ describe('createApiPageStore', () => {
       version: 5,
     })
     expect(store.versionOf('a')).toBe(5)
+    // The baseline is THEIR text: the buffer (mine) now counts as unsaved.
+    expect(store.syncedText('a')).toBe('theirs')
   })
 
   it('saving an unsaved page creates it via POST', async () => {
@@ -113,9 +117,9 @@ describe('createApiPageStore', () => {
     })
     // Seed keys fold through normalize, just like load/save keys.
     const store = createApiPageStore({ onConflict: vi.fn(), onSaved }, [
-      { slug: 'A/B', version: 5 },
+      { slug: 'A/B', version: 5, content: 'seeded' },
     ])
-
+    expect(store.syncedText('a/b')).toBe('seeded')
     await store.save('a/b', 'x')
 
     const put = recordedCalls(fn)[0]!
@@ -188,6 +192,7 @@ describe('createApiPageStore', () => {
       expect(onDeleted).toHaveBeenCalledWith('a')
       expect(onSaved).not.toHaveBeenCalled()
       expect(store.versionOf('a')).toBeNull()
+      expect(store.syncedText('a')).toBeNull()
     })
 
     it('blank PUT that finds no row (404) clears the version without recreating', async () => {
@@ -322,6 +327,9 @@ describe('createApiPageStore — page moves', () => {
     expect(post.url).toBe('/api/page-moves')
     expect(JSON.parse(post.init?.body as string)).toEqual({ from: 'a', to: 'B' })
     expect(store.versionOf('b')).toBe(4)
+    // The synced baseline moves with the page; rewritten pages lose theirs.
+    expect(store.syncedText('b')).toBe('x')
+    expect(store.syncedText('other')).toBeNull()
     expect(store.canonicalOf!('a')).toBe('b')
 
     // A save still addressed to the old key goes to the new slug.
@@ -360,7 +368,7 @@ describe('createApiPageStore — page moves', () => {
       { status: 200, body: { slug: 'moved/here', title: 'T', content: 'typed', version: 3 } },
     )
     const store = createApiPageStore({ onConflict: vi.fn(), onMoved, onSaved }, [
-      { slug: 'stale', version: 3 },
+      { slug: 'stale', version: 3, content: 'old' },
     ])
 
     await store.save('stale', 'typed')
@@ -402,13 +410,17 @@ describe('createApiPageStore — move edge cases', () => {
       { status: 409, body: { error: 'page moved', movedTo: 'b' } }, // PUT a
       { status: 409, body: { error: 'page moved', movedTo: 'c' } }, // retry PUT b
     )
-    const store = createApiPageStore({ onConflict: vi.fn(), onMoved }, [{ slug: 'a', version: 1 }])
+    const store = createApiPageStore({ onConflict: vi.fn(), onMoved }, [
+      { slug: 'a', version: 1, content: 'old' },
+    ])
     await expect(store.save('a', 'text')).rejects.toThrow(/moved again/)
     expect(onMoved).toHaveBeenNthCalledWith(1, 'a', 'b')
     expect(onMoved).toHaveBeenNthCalledWith(2, 'b', 'c')
     // The next save goes straight to the latest address with the carried version.
     expect(store.canonicalOf!('a')).toBe('c')
     expect(store.versionOf('c')).toBe(1)
+    // …and the synced baseline travelled with it (the unsaved text did not).
+    expect(store.syncedText('c')).toBe('old')
   })
 
   it('move reports lost sessions and revoked access', async () => {
@@ -449,5 +461,43 @@ describe('createApiPageStore — suggest', () => {
       }),
     )
     await expect(store.suggest!('x', 8)).resolves.toEqual([])
+  })
+})
+
+describe('createApiPageStore — live sync support', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+
+  it('snapshot fetches the server copy without touching tracked state', async () => {
+    stubFetch(
+      { status: 200, body: { slug: 'a', title: 'A', content: 'mine', version: 1 } }, // load
+      { status: 200, body: { slug: 'a', title: 'A', content: 'theirs', version: 2 } }, // snapshot
+    )
+    const store = createApiPageStore({ onConflict: vi.fn() })
+    await store.load('a')
+    await expect(store.snapshot('A')).resolves.toMatchObject({ content: 'theirs', version: 2 })
+    expect(store.versionOf('a')).toBe(1)
+    expect(store.syncedText('a')).toBe('mine')
+  })
+
+  it('adopt takes a snapshot as the tracked version and synced text', async () => {
+    const fn = stubFetch({
+      status: 200,
+      body: { slug: 'a', title: 'A', content: 'next', version: 3 },
+    })
+    const store = createApiPageStore({ onConflict: vi.fn() })
+    store.adopt({ slug: 'a', title: 'A', content: 'theirs', version: 2 })
+    expect(store.syncedText('a')).toBe('theirs')
+    await store.save('a', 'next')
+    expect((recordedCalls(fn)[0]!.init?.headers as Record<string, string>)['if-match']).toBe('"2"')
+  })
+
+  it('a create that found the slug taken keeps the server text as baseline', async () => {
+    stubFetch(
+      { status: 409, body: { error: 'page exists', current: { version: 4 } } }, // POST
+      { status: 200, body: { slug: 'n', title: 'N', content: 'theirs', version: 4 } }, // snapshot
+    )
+    const store = createApiPageStore({ onConflict: vi.fn() })
+    await store.save('n', 'mine')
+    expect(store.syncedText('n')).toBe('theirs')
   })
 })

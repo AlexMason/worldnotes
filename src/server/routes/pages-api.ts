@@ -187,12 +187,12 @@ export async function registerPageApiRoutes(
 
     const gated = deps.getSettings().requireLogin
     if (gated) reply.header('vary', 'Cookie')
+    // Always revalidate: an editor's in-SPA load must never get a stale copy.
+    // No 304 path — the version ETag restarts at 1 after delete + recreate,
+    // so a match cannot prove the cached body is this page's.
     reply
       .header('etag', etagOf(page.version))
-      .header(
-        'cache-control',
-        cacheControlFor(gated, 'public, max-age=60, stale-while-revalidate=300'),
-      )
+      .header('cache-control', cacheControlFor(gated, 'public, no-cache'))
     return {
       slug: page.slug,
       title: page.title,

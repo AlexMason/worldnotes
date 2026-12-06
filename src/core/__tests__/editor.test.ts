@@ -102,6 +102,29 @@ describe('EditorBuilder mount lifecycle', () => {
     editor.destroy()
   })
 
+  it('isSaving() is true while a typed edit awaits its save, never for setContent', async () => {
+    vi.useFakeTimers()
+    try {
+      const editor = await createEditor(container, {
+        pageStore: createMockStorage(),
+        initialContent: 'hello',
+        saveDebounceMs: 100,
+      }).mount()
+      expect(editor.isSaving()).toBe(false)
+      // Server text (live update / "Load theirs") never schedules a save.
+      editor.setContent('hello from elsewhere')
+      expect(editor.isSaving()).toBe(false)
+      const view = EditorView.findFromDOM(container.querySelector<HTMLElement>('.cm-editor')!)!
+      view.dispatch({ changes: { from: 0, insert: 'typed ' } })
+      expect(editor.isSaving()).toBe(true)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(editor.isSaving()).toBe(false)
+      editor.destroy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('destroy() removes editor DOM from container', async () => {
     const mockStorage = createMockStorage()
     const editor = await createEditor(container, { pageStore: mockStorage }).mount()

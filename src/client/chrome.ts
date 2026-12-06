@@ -5,7 +5,7 @@
 import { slugFromPath } from '../shared/url-helpers'
 import type { EditorShellConfig } from '../shared/dto'
 import type { ToastOptions } from '../core/types'
-import type { ApiPageStoreEvents } from './api-page-store'
+import type { ApiPageStoreEvents, PageSnapshotDto } from './api-page-store'
 
 /**
  * Populate `.wn-actions` — mirrors the viewer chrome. No login affordance:
@@ -115,8 +115,8 @@ export function createStoreEvents(
   hooks: {
     /** A save landed (title bookkeeping etc.). */
     onSaved(page: string): void
-    /** "Load theirs": replace the surface's content with the server's. */
-    loadServerContent(content: string): void
+    /** "Load theirs": adopt the server's copy and show its content. */
+    loadServer(server: PageSnapshotDto): void
     /** A blank save deleted the page (link-state bookkeeping etc.). */
     onDeleted?(page: string): void
     /** The page was moved elsewhere; a save followed it (re-key the surface). */
@@ -165,6 +165,9 @@ export function createStoreEvents(
     onConflict(_page, server) {
       const ui = host()
       if (!ui) return
+      // Replace, never keep: notify() ignores an id still on screen, and a
+      // stale toast's "Load theirs" would load an older server version.
+      ui.dismiss('wn-conflict')
       if (!server) {
         ui.notify({
           id: 'wn-conflict',
@@ -182,7 +185,7 @@ export function createStoreEvents(
         action: {
           label: 'Load theirs',
           onClick: () => {
-            hooks.loadServerContent(server.content)
+            hooks.loadServer(server)
             ui.notify({
               id: 'wn-conflict-done',
               message: 'Loaded the server version.',

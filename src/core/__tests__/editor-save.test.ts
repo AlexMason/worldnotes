@@ -133,4 +133,42 @@ describe('createEditorSave', () => {
     expect(onError).toHaveBeenCalledOnce()
     expect(onSave).not.toHaveBeenCalled()
   })
+
+  it('busy() covers a pending debounce and a save in flight, and is clear by onSave', async () => {
+    vi.useFakeTimers()
+    const { saver, save, onSave } = setup({ a: 'x' })
+    expect(saver.busy()).toBe(false)
+    saver.schedule('a')
+    expect(saver.busy()).toBe(true) // debounce pending
+    const pending = deferredSave()
+    save.mockReturnValueOnce(pending.promise)
+    let busyAtOnSave: boolean | undefined
+    onSave.mockImplementation(() => (busyAtOnSave = saver.busy()))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(saver.busy()).toBe(true) // in flight
+    pending.resolve()
+    await settle()
+    expect(onSave).toHaveBeenCalledOnce()
+    expect(busyAtOnSave).toBe(false)
+    expect(saver.busy()).toBe(false)
+  })
+
+  it('busy() clears after a failed save too', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { saver, save } = setup({ a: 'x' })
+    save.mockRejectedValueOnce(new Error('500'))
+    await saver.saveNow('a')
+    expect(saver.busy()).toBe(false)
+  })
+
+  it('a throwing onSave neither fails the save nor escapes saveNow', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const { saver, onSave, onError } = setup({ a: 'x' })
+    onSave.mockImplementation(() => {
+      throw new Error('callback bug')
+    })
+    await expect(saver.saveNow('a')).resolves.toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+    expect(error).toHaveBeenCalledOnce()
+  })
 })

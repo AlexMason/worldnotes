@@ -35,7 +35,7 @@ Browser (anonymous)                  Browser (authenticated)
 | Directory     | Runs in        | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/core/`   | browser + node | The ONE render engine: line tokenizer + document-level **block pass** (`document.ts` — fenced code, pipe tables as multi-line regions; `cachedDocument` memoises the last pass so the decoration walker, key commands and table controls share one parse per document version), content plugins (each with a static `renderToHTML()`, a DOM-free `decorate()` for the editor, optional pure `keymap` commands and `rewriteLink`; block plugins add a declarative `BlockDef`; one table row splitter `splitRow` in `plugins/table.ts`; pure table commands in `plugins/table-ops.ts`), DOM-free static renderer (`static-renderer.ts`, used by the SSR read path), decoration walker (`decorate.ts`), pure edit helpers (`text-edit.ts`), the CodeMirror 6 editor (`editor.ts` mount, `editor-session-nav.ts` page switching/sessions, `cm6/` view/commands/live preview/widgets/table controls/page sessions/images/theme), DOM-free autosave (`editor-save.ts`), header chrome sync (`editor-chrome-sync.ts`), shortcut table (`shortcuts.ts`), pure formatting (`editor-format.ts`), toolbar + link field, plugin registry, `PageStore` contract, editor stylesheets (`styles.ts`) |
-| `src/client/` | browser        | Editor bootstrap: `main.ts` mounts the editor over `api-page-store.ts` (fetch + versions + conflicts) and builds the header actions (Search / All pages / Admin — admins only / sign-out)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `src/client/` | browser        | Editor bootstrap: `main.ts` mounts the editor over `api-page-store.ts` (fetch + versions + last server-confirmed text + conflicts), follows the shown page's live events (`live-sync.ts`) and builds the header actions (Search / All pages / Admin — admins only / sign-out)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `src/server/` | node           | Fastify app: config, auth (OIDC/sessions/role resolver/login gate), DB (pool/migrations/repositories incl. users), render (reader adapter over core static renderer, layout, status documents, title extraction), routes, LRU cache                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `src/shared/` | both           | Env-agnostic code: `slug.ts` policy, `roles.ts` (role enum, single source of truth), `url-policy.ts`, `url-helpers.ts`, `dto.ts`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
@@ -190,7 +190,28 @@ that was TYPED ON (a fire-time "current page" would instead save the
 destination's seeded text and silently skip the originating page's edits).
 `flush()` runs a pending save and awaits every save in flight;
 `retarget(from, to)` makes a pending save follow a moved page. `setContent`
-(server text) is undoable but never schedules a save.
+(server text) is undoable but never schedules a save; `isSaving()` reports a
+pending or in-flight save (`onSave` runs once it has left the in-flight set).
+
+**Live updates (saves made elsewhere):** every page write funnels through
+the pages API's `onWrite` hook into an in-process hub (`server/live.ts`),
+which reads the page's current state (`{version}`, `{version:null}`, or
+`{version:null, movedTo}`) once per write — serialized per slug, so states
+arrive in commit order — and fans it out to the open `GET /api/page-events`
+streams following that slug (`routes/page-events.ts`, SSE, one page per
+stream, 25 s heartbeats, 1000-stream cap → 503). A stream also gets the
+current state on (re)connect, which is how a dropped connection or an
+in-memory editor session shown again catches up. The editor side is
+`client/live-sync.ts`: a state whose version differs from the store's is
+fetched; a buffer with nothing pending/in flight whose text equals the
+store's last server-confirmed text (`syncedText`) adopts it and shows it via
+`setContent`; otherwise the conflict toast is raised without adopting the
+version, so the next save still meets the 409. While a save is pending or
+in flight the state is only recorded — `onSave` re-checks it. A moved page
+reloads at its new address when clean. The reading view carries the same
+behavior as an inline script (`render/live-reader.ts`): it swaps the
+article, breadcrumbs and title from a revalidating fetch of its own URL.
+The hub is single-process, like the render cache.
 
 **Wiki-link resolution (relative vs root):** `[[beta]]` resolves under the
 page it is written on, `[[/beta]]` from the site root, and the configured
@@ -530,8 +551,12 @@ revalidation instead of 304-ing stale chrome indefinitely. Writes (any page
 route) invalidate `p:{slug}`, the index, and `nav:{slug}`. Settings are read per-request
 (cached in the `SettingsService`); changing them leaves the article caches
 intact (they stay settings-independent) but advances the revision mixed into
-every ETag. Responses carry `ETag` + `Cache-Control: public, max-age=60,
-stale-while-revalidate=300`; `If-None-Match` → 304. **4xx is the exception:
+every ETag. Reader responses carry `ETag` + `Cache-Control: public,
+no-cache` (always revalidated, so a link click never shows a copy older
+than the last save); `If-None-Match` → 304. The ETag also mixes in the page
+version (the document embeds it for live updates). `GET /api/pages/{slug}`
+is `no-cache` too but never answers 304: its ETag is the bare version,
+which restarts at 1 when a page is recreated. **4xx is the exception:
 404 documents answer `no-store`** — a stale 200 is cosmetic, a cached 404 is
 a WRONG answer that outlives its cause (e.g. re-enabling the all-pages
 listing), and the 304 shortcut is 200-only by design so a no-store 404 never

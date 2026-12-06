@@ -11,6 +11,7 @@ import { createPageTitles } from './page-titles'
 import { createMediaUploader } from './media-upload'
 import { createImageFetcher } from './media-fetch'
 import { mountHeaderActions, bindPopstate, createStoreEvents } from './chrome'
+import { createLiveSync } from './live-sync'
 import { slugFromPath, pageUrlPath } from '../shared/url-helpers'
 import { navTargetToSlug } from '../shared/slug'
 import { composeDocTitle } from '../shared/doc-title'
@@ -84,25 +85,41 @@ async function main(): Promise<void> {
   // Breadcrumb labels of pages this editor has not loaded (ancestors).
   const pageTitles = createPageTitles(embed?.titles)
 
+  const events = createStoreEvents(() => instance, {
+    onSaved: (page) => {
+      // A landed save means the page exists (it may have just been created).
+      const slug = navTargetToSlug(page)
+      if (slug !== null) linkExistence.set(slug, true)
+    },
+    onDeleted: (page) => {
+      const slug = navTargetToSlug(page)
+      if (slug !== null) linkExistence.set(slug, false)
+    },
+    // Another tab/editor moved this page; a save followed it — re-key.
+    onMoved: (from, to) => instance?.pageMoved(from, to),
+    // "Load theirs": the server copy becomes the synced baseline too.
+    loadServer: (server) => {
+      store.adopt(server)
+      instance?.setContent(server.content)
+      // A newer remote save may have landed since this snapshot.
+      live.recheck()
+    },
+  })
   const store = createApiPageStore(
-    createStoreEvents(() => instance, {
-      onSaved: (page) => {
-        // A landed save means the page exists (it may have just been created).
-        const slug = navTargetToSlug(page)
-        if (slug !== null) linkExistence.set(slug, true)
-      },
-      onDeleted: (page) => {
-        const slug = navTargetToSlug(page)
-        if (slug !== null) linkExistence.set(slug, false)
-      },
-      // Another tab/editor moved this page; a save followed it — re-key.
-      onMoved: (from, to) => instance?.pageMoved(from, to),
-      loadServerContent: (content) => instance?.setContent(content),
-    }),
+    events,
     // Seed the store version from the SSR embed so the first autosave sends
     // the correct If-Match (avoids a needless 428 → refetch → retry).
-    seeded ? [{ slug: cfg.slug, version: embed.version! }] : [],
+    seeded ? [{ slug: cfg.slug, version: embed.version!, content: embed.content ?? '' }] : [],
   )
+
+  // Saves made elsewhere: a clean buffer updates in place, a dirty one gets
+  // the conflict toast (src/client/live-sync.ts).
+  const live = createLiveSync({
+    store,
+    editor: () => instance,
+    conflict: (server) => events.onConflict(currentSlug, server),
+    goTo: (slug) => window.location.replace(pageUrlPath(slug)),
+  })
 
   const editor = createEditor(container, {
     pageStore: store,
@@ -116,6 +133,8 @@ async function main(): Promise<void> {
     homeSlug: cfg.homeSlug,
     homeLabel: cfg.siteName || undefined,
     saveDebounceMs: cfg.autosaveMs,
+    // A landed save may have raced a save made elsewhere.
+    onSave: () => live.recheck(),
     // Admin theme: appended after the default stylesheet (defaults stay).
     themeAppend: cfg.themeCss || undefined,
     onTrailChange: (trail) => {
@@ -130,6 +149,7 @@ async function main(): Promise<void> {
       // A navigation happened (any way) — do not leave an open menu hovering
       // over the new page on mobile.
       container.querySelector('details[open]')?.removeAttribute('open')
+      live.follow(page)
     },
     // The page's first H1 (else its slug label) — live while it is edited.
     onTitleChange: (title) => {
@@ -151,10 +171,14 @@ async function main(): Promise<void> {
       // Replace, never push: the old URL now redirects here.
       currentSlug = to
       window.history.replaceState(null, '', pageUrlPath(to))
+      live.follow(to)
     },
   })
 
   instance = await editor.mount()
+  live.follow(currentSlug)
+  // A state that arrived before the editor existed is evaluated now.
+  live.recheck()
 
   // Site header/footer bands (admin-authored raw HTML) around the content
   // column, mirroring the reader's placement inside <main>.

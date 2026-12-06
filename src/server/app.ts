@@ -27,6 +27,8 @@ import { registerPageHtmlRoutes } from './routes/pages-html'
 import { registerPwaRoutes } from './routes/pwa'
 import { registerEditRoutes } from './routes/edit'
 import { createRenderCache, INDEX_CACHE_KEY } from './cache'
+import { createLiveHub } from './live'
+import { registerPageEventRoutes } from './routes/page-events'
 import { createNavLinksService } from './render/nav'
 import { createReaderRenderer } from './render/reader'
 import { renderLayout } from './render/layout'
@@ -85,6 +87,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const cache = createRenderCache({
     maxEntries: deps.config.env.CACHE_MAX_ENTRIES,
     ttlMs: deps.config.env.CACHE_TTL_SECONDS * 1000,
+  })
+
+  // Live page events: every page write fans out to open /api/page-events
+  // streams; open streams would otherwise hold app.close() forever.
+  const live = createLiveHub({
+    pages: deps.pages,
+    log: (err, slug) => app.log.warn({ err, slug }, 'live page event failed'),
+  })
+  app.addHook('preClose', (done) => {
+    live.closeAll()
+    done()
   })
 
   if (!deps.users && !deps.config.authDisabled) {
@@ -150,6 +163,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     cache.invalidate(`s:404:${slug}`)
     cache.invalidate(`s:403:${slug}`)
     navLinks.onPageWrite(slug)
+    live.notify(slug)
     deps.onPageWrite?.(slug)
   }
 
@@ -228,6 +242,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     updateSettings: (patch, by) => settingsService.update(patch, by),
     onWrite: invalidate,
   })
+  await registerPageEventRoutes(app, { hub: live, getSettings: () => settingsService.get() })
 
   await registerEditRoutes(app)
 

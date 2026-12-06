@@ -14,6 +14,7 @@ export interface EditorSaveDeps {
   currentPage(): string
   /** Debounce in ms (default 600). */
   debounceMs?: number
+  /** A save landed; runs once it no longer counts as in flight (`busy()`). */
   onSave?(page: string, content: string): void
   onError(): void
 }
@@ -29,6 +30,8 @@ export interface EditorSave {
   retarget(from: string, to: string): void
   /** Drop the pending debounce (teardown). */
   cancel(): void
+  /** A save is pending (debounce) or in flight. */
+  busy(): boolean
 }
 
 export function createEditorSave(deps: EditorSaveDeps): EditorSave {
@@ -53,7 +56,6 @@ export function createEditorSave(deps: EditorSaveDeps): EditorSave {
     const run = (async () => {
       try {
         await deps.store.save(target, content)
-        deps.onSave?.(target, content)
         return true
       } catch (e) {
         console.error('worldnotes: page save failed', e)
@@ -62,11 +64,22 @@ export function createEditorSave(deps: EditorSaveDeps): EditorSave {
       }
     })()
     inflight.add(run)
+    let ok: boolean
     try {
-      return await run
+      ok = await run
     } finally {
       inflight.delete(run)
     }
+    if (ok) {
+      // The save landed: a throwing callback must neither fail it nor escape
+      // the debounce timer as an unhandled rejection.
+      try {
+        deps.onSave?.(target, content)
+      } catch (e) {
+        console.error('worldnotes: onSave callback failed', e)
+      }
+    }
+    return ok
   }
 
   function schedule(page: string): void {
@@ -88,5 +101,12 @@ export function createEditorSave(deps: EditorSaveDeps): EditorSave {
     if (pending === from) schedule(to)
   }
 
-  return { saveNow, schedule, flush, retarget, cancel }
+  return {
+    saveNow,
+    schedule,
+    flush,
+    retarget,
+    cancel,
+    busy: () => pending !== null || inflight.size > 0,
+  }
 }
