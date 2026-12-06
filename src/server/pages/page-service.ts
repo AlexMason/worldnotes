@@ -9,7 +9,14 @@
 // business. Slugs handed to the update/delete methods are already validated
 // (callers parse them from their own request shapes).
 
-import type { MoveInput, PageRecord, PagesRepository } from '../db/repository'
+import type {
+  DeleteResult,
+  MoveInput,
+  PageRecord,
+  PageState,
+  PagesRepository,
+  PutResult,
+} from '../db/repository'
 import type { AppSettings, SettingsPatch } from '../settings'
 import { validateSlug, navTargetToSlug, wikiLinkBase } from '../../shared/slug'
 import { isBlankContent } from '../../shared/content'
@@ -44,27 +51,32 @@ export interface PageServiceDeps {
   onWrite?: (slug: string, change: PageWriteChange) => void
 }
 
-export interface Conflict { version: number; updatedAt: number }
-
 export type CreateOutcome =
   | { ok: true; record: PageRecord }
   | { ok: false; reason: 'blank' | 'too_large' }
   | { ok: false; reason: 'moved'; movedTo: string }
   | { ok: false; reason: 'exists'; current: { version: number } }
 
-export type SaveOutcome =
+/** A guarded write that reached the store. */
+export type ReplaceOutcome =
   | { ok: true; record: PageRecord }
+  | { ok: false; reason: 'not_found' }
+  | { ok: false; reason: 'moved'; movedTo: string }
+  | { ok: false; reason: 'conflict'; current: PageState }
+
+export type SaveOutcome =
+  | ReplaceOutcome
   /** A blank save removed the page. */
   | { ok: true; deleted: true }
-  | { ok: false; reason: 'too_large' | 'not_found' }
-  | { ok: false; reason: 'moved'; movedTo: string }
-  | { ok: false; reason: 'conflict'; current: Conflict }
+  | { ok: false; reason: 'too_large' }
+
+export type UpdateOutcome = ReplaceOutcome | { ok: false; reason: 'blank' | 'too_large' }
 
 export type DeleteOutcome =
   | { ok: true }
   | { ok: false; reason: 'not_found' }
   | { ok: false; reason: 'moved'; movedTo: string }
-  | { ok: false; reason: 'conflict'; current: Conflict }
+  | { ok: false; reason: 'conflict'; current: PageState }
 
 export type MoveOutcome =
   | {
@@ -94,6 +106,19 @@ export interface PageService {
     version: number,
     actor: PageActor,
   ): Promise<SaveOutcome>
+  /**
+   * Hash-guarded update (token API / MCP): applies only when the page's
+   * current content hash is `hash`. Blank content is refused — deleting is
+   * always an explicit {@link deleteIfHash}.
+   */
+  updateIfHash(
+    slug: string,
+    content: string,
+    hash: string,
+    actor: PageActor,
+  ): Promise<UpdateOutcome>
+  /** Hash-guarded delete (token API / MCP). */
+  deleteIfHash(slug: string, hash: string): Promise<DeleteOutcome>
   /** Unconditional delete (the editor's DELETE route). */
   deleteUnconditional(slug: string): Promise<DeleteOutcome>
   /** Move `from` (and its subtree) to `to`; `to` folds like a wiki target. */
@@ -118,6 +143,36 @@ export function createPageService(deps: PageServiceDeps): PageService {
       : { ok: false, reason: 'moved', movedTo }
   }
 
+  /** Shared tail of the guarded updates: title, write, invalidation. */
+  async function replace(
+    slug: string,
+    content: string,
+    actor: PageActor,
+    write: (data: { title: string; content: string; by: string | null }) => Promise<PutResult>,
+  ): Promise<ReplaceOutcome> {
+    const title = pageTitle(content, slug)
+    // The row this write replaces when the guard holds (a concurrent
+    // delete-and-recreate can at worst cost one cache clear too many/few).
+    const previous = await pages.get(slug)
+    const result = await write({ title, content, by: actor.by })
+    if (result.ok === false) {
+      if (result.reason === 'missing') return missingOrMoved(slug)
+      return { ok: false, reason: 'conflict', current: result.current }
+    }
+    notify(slug, previous?.title === title ? 'updated' : 'retitled')
+    return { ok: true, record: result.record }
+  }
+
+  /** Shared tail of the guarded deletes. */
+  async function remove(slug: string, result: DeleteResult): Promise<DeleteOutcome> {
+    if (result.ok === false) {
+      if (result.reason === 'missing') return missingOrMoved(slug)
+      return { ok: false, reason: 'conflict', current: result.current }
+    }
+    notify(slug, 'deleted')
+    return { ok: true }
+  }
+
   return {
     async create(slug, content, actor) {
       // No-blank-pages invariant: a page comes into existence only when it
@@ -137,28 +192,21 @@ export function createPageService(deps: PageServiceDeps): PageService {
 
     async saveIfVersion(slug, content, version, actor) {
       if (isBlankContent(content)) {
-        const deleted = await pages.deleteIfMatch(slug, version)
-        if (deleted.ok === false) {
-          if (deleted.reason === 'missing') return missingOrMoved(slug)
-          return { ok: false, reason: 'conflict', current: deleted.current }
-        }
-        notify(slug, 'deleted')
-        return { ok: true, deleted: true }
+        const deleted = await remove(slug, await pages.deleteIfMatch(slug, version))
+        return deleted.ok ? { ok: true, deleted: true } : deleted
       }
       if (contentTooLarge(content)) return { ok: false, reason: 'too_large' }
-      const title = pageTitle(content, slug)
-      // The row this save replaces when the version holds (versions grow, so
-      // a successful putIfMatch replaced this snapshot; a concurrent
-      // delete-and-recreate can at worst cost one cache clear too many/few).
-      const previous = await pages.get(slug)
+      return replace(slug, content, actor, (data) => pages.putIfMatch(slug, data, version))
+    },
 
-      const result = await pages.putIfMatch(slug, { title, content, by: actor.by }, version)
-      if (result.ok === false) {
-        if (result.reason === 'missing') return missingOrMoved(slug)
-        return { ok: false, reason: 'conflict', current: result.current }
-      }
-      notify(slug, previous?.title === title ? 'updated' : 'retitled')
-      return { ok: true, record: result.record }
+    async updateIfHash(slug, content, hash, actor) {
+      if (isBlankContent(content)) return { ok: false, reason: 'blank' }
+      if (contentTooLarge(content)) return { ok: false, reason: 'too_large' }
+      return replace(slug, content, actor, (data) => pages.putIfHash(slug, data, hash))
+    },
+
+    async deleteIfHash(slug, hash) {
+      return remove(slug, await pages.deleteIfHash(slug, hash))
     },
 
     async deleteUnconditional(slug) {

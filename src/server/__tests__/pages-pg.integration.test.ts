@@ -13,6 +13,8 @@ import { createPgSettingsRepository } from '../db/settings-pg'
 import { backfillTitles, TITLE_BACKFILL_NAME } from '../db/title-backfill'
 import { migrateWithRetry } from './helpers/migrate'
 import { describeMoveContract, moveInput } from './helpers/move-contract'
+import { describePagesContract } from './helpers/pages-contract'
+import { contentHash } from '../pages/content-hash'
 
 const url = process.env.WN_TEST_PG_URL
 const here = dirname(fileURLToPath(import.meta.url))
@@ -51,6 +53,12 @@ describe.skipIf(!url)('PagesRepository on Postgres', () => {
     expect(home).not.toBeNull()
     expect(home!.content).toContain('\n')
     expect(home!.content).not.toContain('\\n')
+  })
+
+  it('008 backfills the content hash of pages that predate it (the seeded home page)', async () => {
+    const res = await pool.query(`SELECT content, content_hash FROM pages WHERE slug = 'home'`)
+    const row = res.rows[0] as { content: string; content_hash: string }
+    expect(row.content_hash).toBe(contentHash(row.content))
   })
 
   it('settings round-trip through the Postgres repository', async () => {
@@ -181,6 +189,14 @@ describe.skipIf(!url)('PagesRepository.move on Postgres', () => {
   })
 
   describeMoveContract(
+    'pg PagesRepository',
+    () => repo,
+    async () => {
+      await pool.query('DELETE FROM pages WHERE slug <> $1', ['home'])
+    },
+  )
+
+  describePagesContract(
     'pg PagesRepository',
     () => repo,
     async () => {

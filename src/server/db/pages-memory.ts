@@ -13,9 +13,13 @@ import type {
   PutResult,
 } from './repository'
 import { computeRowUpdates, moveSuccess, planMove } from './page-move'
+import { contentHash } from '../pages/content-hash'
+
+/** A seed row; `contentHash` is derived from `content` when omitted. */
+export type SeedPage = Omit<PageRecord, 'contentHash'> & { contentHash?: string }
 
 export function createMemoryPagesRepository(
-  seed: PageRecord[] = [],
+  seed: SeedPage[] = [],
 ): PagesRepository & { dump(): PageRecord[] } {
   const pages = new Map<string, PageRecord>()
   // Stable page identity (pages.id): survives moves, owns aliases.
@@ -47,6 +51,7 @@ export function createMemoryPagesRepository(
       slug,
       title,
       content,
+      contentHash: contentHash(content),
       version: (prev?.version ?? 0) + 1,
       updatedAt: Date.now(),
       updatedBy: by,
@@ -56,8 +61,29 @@ export function createMemoryPagesRepository(
     return { ...record }
   }
 
+  /** Shared by the version- and hash-guarded writes (put and delete agree on failures). */
+  function guarded(
+    slug: string,
+    matches: (page: PageRecord) => boolean,
+  ): { ok: true } | Extract<PutResult, { ok: false }> {
+    const prev = pages.get(slug)
+    if (!prev) return { ok: false, reason: 'missing' }
+    if (!matches(prev)) {
+      return {
+        ok: false,
+        reason: 'conflict',
+        current: {
+          version: prev.version,
+          updatedAt: prev.updatedAt,
+          contentHash: prev.contentHash,
+        },
+      }
+    }
+    return { ok: true }
+  }
+
   for (const page of seed) {
-    pages.set(page.slug, { ...page })
+    pages.set(page.slug, { ...page, contentHash: page.contentHash ?? contentHash(page.content) })
     ids.set(page.slug, nextId++)
   }
 
@@ -121,6 +147,7 @@ export function createMemoryPagesRepository(
           slug: u.newSlug,
           title: u.title,
           content: u.content,
+          contentHash: contentHash(u.content),
           version: prev.version + (u.contentChanged ? 1 : 0),
           updatedAt: now,
           updatedBy: by,
@@ -157,14 +184,14 @@ export function createMemoryPagesRepository(
     },
 
     async putIfMatch(slug, { title, content, by = null }, ifMatch): Promise<PutResult> {
-      const prev = pages.get(slug)
-      if (!prev) return { ok: false, reason: 'missing' }
-      if (prev.version !== ifMatch)
-        return {
-          ok: false,
-          reason: 'conflict',
-          current: { version: prev.version, updatedAt: prev.updatedAt },
-        }
+      const check = guarded(slug, (p) => p.version === ifMatch)
+      if (!check.ok) return check
+      return { ok: true, record: snapshot(slug, title, content, by) }
+    },
+
+    async putIfHash(slug, { title, content, by = null }, hash): Promise<PutResult> {
+      const check = guarded(slug, (p) => p.contentHash === hash)
+      if (!check.ok) return check
       return { ok: true, record: snapshot(slug, title, content, by) }
     },
 
@@ -175,14 +202,15 @@ export function createMemoryPagesRepository(
     },
 
     async deleteIfMatch(slug, ifMatch): Promise<DeleteResult> {
-      const prev = pages.get(slug)
-      if (!prev) return { ok: false, reason: 'missing' }
-      if (prev.version !== ifMatch)
-        return {
-          ok: false,
-          reason: 'conflict',
-          current: { version: prev.version, updatedAt: prev.updatedAt },
-        }
+      const check = guarded(slug, (p) => p.version === ifMatch)
+      if (!check.ok) return check
+      remove(slug)
+      return { ok: true }
+    },
+
+    async deleteIfHash(slug, hash): Promise<DeleteResult> {
+      const check = guarded(slug, (p) => p.contentHash === hash)
+      if (!check.ok) return check
       remove(slug)
       return { ok: true }
     },

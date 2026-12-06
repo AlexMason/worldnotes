@@ -6,9 +6,18 @@ export interface PageRecord {
   slug: string
   title: string
   content: string
+  /** SHA-256 hex of `content` (see pages/content-hash.ts). */
+  contentHash: string
   version: number
   updatedAt: number // epoch ms
   updatedBy: string | null
+}
+
+/** A page's current state, reported on a failed conditional write. */
+export interface PageState {
+  version: number
+  updatedAt: number
+  contentHash: string
 }
 
 export interface PageListItem {
@@ -19,7 +28,7 @@ export interface PageListItem {
 
 export type PutResult =
   | { ok: true; record: PageRecord }
-  | { ok: false; reason: 'conflict'; current: { version: number; updatedAt: number } }
+  | { ok: false; reason: 'conflict'; current: PageState }
   | { ok: false; reason: 'missing' }
 
 export type CreateResult =
@@ -28,7 +37,7 @@ export type CreateResult =
 
 export type DeleteResult =
   | { ok: true }
-  | { ok: false; reason: 'conflict'; current: { version: number; updatedAt: number } }
+  | { ok: false; reason: 'conflict'; current: PageState }
   | { ok: false; reason: 'missing' }
 
 /** One page row handed to the move's rewrite callback. */
@@ -106,6 +115,15 @@ export interface PagesRepository {
     data: { title: string; content: string; by?: string | null },
     ifMatch: number,
   ): Promise<PutResult>
+  /**
+   * Update only if the page already exists AND its content hash is `hash`
+   * (token API / MCP writes: the caller proves which content it edited).
+   */
+  putIfHash(
+    slug: string,
+    data: { title: string; content: string; by?: string | null },
+    hash: string,
+  ): Promise<PutResult>
   /** Insert only; conflict when the slug is taken. */
   create(
     slug: string,
@@ -118,6 +136,8 @@ export interface PagesRepository {
    * {@link delete} used by the manual DELETE route.
    */
   deleteIfMatch(slug: string, ifMatch: number): Promise<DeleteResult>
+  /** Delete only if the page exists AND its content hash is `hash`. */
+  deleteIfHash(slug: string, hash: string): Promise<DeleteResult>
   /** Unconditional removal (manual delete route). @returns true when a row was deleted. */
   delete(slug: string): Promise<boolean>
   destroy(): Promise<void>

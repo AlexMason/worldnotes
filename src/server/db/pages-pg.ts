@@ -7,10 +7,12 @@ import type {
   MoveResult,
   PageListItem,
   PageRecord,
+  PageState,
   PagesRepository,
   PutResult,
 } from './repository'
 import { computeRowUpdates, moveSuccess, planMove } from './page-move'
+import { contentHash } from '../pages/content-hash'
 
 /** Serializes page moves (advisory xact lock key); saves only take row locks. */
 const MOVE_LOCK_KEY = 'wnmv'
@@ -19,16 +21,20 @@ interface Row {
   slug: string
   title: string
   content: string
+  content_hash: string
   version: string | number
   updated_at: Date
   updated_by: string | null
 }
+
+const RECORD_COLUMNS = 'slug, title, content, content_hash, version, updated_at, updated_by'
 
 function toRecord(row: Row): PageRecord {
   return {
     slug: row.slug,
     title: row.title,
     content: row.content,
+    contentHash: row.content_hash,
     version: Number(row.version),
     updatedAt: row.updated_at.getTime(),
     updatedBy: row.updated_by,
@@ -44,12 +50,66 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
     return (res.rows[0] as { slug: string } | undefined)?.slug ?? null
   }
 
+  /** The page's current state (for a failed conditional write), or null. */
+  async function currentState(slug: string): Promise<PageState | null> {
+    const res = await pool.query(
+      `SELECT version, content_hash, EXTRACT(EPOCH FROM updated_at) * 1000 AS updated_at_ms
+         FROM pages WHERE slug = $1`,
+      [slug],
+    )
+    const row = res.rows[0] as
+      | { version: string; content_hash: string; updated_at_ms: string | number }
+      | undefined
+    if (!row) return null
+    return {
+      version: Number(row.version),
+      updatedAt: Number(row.updated_at_ms),
+      contentHash: row.content_hash,
+    }
+  }
+
+  /** UPDATE guarded by `column = guard` (version or content hash). */
+  async function putWhere(
+    slug: string,
+    { title, content, by = null }: { title: string; content: string; by?: string | null },
+    column: 'version' | 'content_hash',
+    guard: number | string,
+  ): Promise<PutResult> {
+    const updated = await pool.query(
+      `UPDATE pages
+          SET title = $2, content = $3, content_hash = $4, version = version + 1,
+              updated_at = now(), updated_by = $5
+        WHERE slug = $1 AND ${column} = $6
+        RETURNING ${RECORD_COLUMNS}`,
+      [slug, title, content, contentHash(content), by, guard],
+    )
+    if (updated.rows[0]) return { ok: true, record: toRecord(updated.rows[0]) }
+    const current = await currentState(slug)
+    return current === null
+      ? { ok: false, reason: 'missing' }
+      : { ok: false, reason: 'conflict', current }
+  }
+
+  /** DELETE guarded by `column = guard` (version or content hash). */
+  async function deleteWhere(
+    slug: string,
+    column: 'version' | 'content_hash',
+    guard: number | string,
+  ): Promise<DeleteResult> {
+    const removed = await pool.query(
+      `DELETE FROM pages WHERE slug = $1 AND ${column} = $2 RETURNING slug`,
+      [slug, guard],
+    )
+    if ((removed.rowCount ?? 0) > 0) return { ok: true }
+    const current = await currentState(slug)
+    return current === null
+      ? { ok: false, reason: 'missing' }
+      : { ok: false, reason: 'conflict', current }
+  }
+
   return {
     async get(slug) {
-      const res = await pool.query(
-        'SELECT slug, title, content, version, updated_at, updated_by FROM pages WHERE slug = $1',
-        [slug],
-      )
+      const res = await pool.query(`SELECT ${RECORD_COLUMNS} FROM pages WHERE slug = $1`, [slug])
       return res.rows[0] ? toRecord(res.rows[0]) : null
     },
 
@@ -136,10 +196,18 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
         for (const u of updates) {
           await client.query(
             `UPDATE pages
-                SET slug = $2, title = $3, content = $4,
-                    version = version + $5, updated_at = now(), updated_by = $6
+                SET slug = $2, title = $3, content = $4, content_hash = $5,
+                    version = version + $6, updated_at = now(), updated_by = $7
               WHERE slug = $1`,
-            [u.oldSlug, u.newSlug, u.title, u.content, u.contentChanged ? 1 : 0, by],
+            [
+              u.oldSlug,
+              u.newSlug,
+              u.title,
+              u.content,
+              contentHash(u.content),
+              u.contentChanged ? 1 : 0,
+              by,
+            ],
           )
         }
         await client.query('DELETE FROM page_aliases WHERE slug = ANY($1::text[])', [targets])
@@ -194,53 +262,32 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
 
     async put(slug, { title, content, by = null }) {
       const res = await pool.query(
-        `INSERT INTO pages (slug, title, content, version, updated_by)
-         VALUES ($1, $2, $3, 1, $4)
+        `INSERT INTO pages (slug, title, content, content_hash, version, updated_by)
+         VALUES ($1, $2, $3, $4, 1, $5)
          ON CONFLICT (slug) DO UPDATE
             SET title = EXCLUDED.title,
                 content = EXCLUDED.content,
+                content_hash = EXCLUDED.content_hash,
                 version = pages.version + 1,
                 updated_at = now(),
                 updated_by = EXCLUDED.updated_by
-         RETURNING slug, title, content, version, updated_at, updated_by`,
-        [slug, title, content, by],
+         RETURNING ${RECORD_COLUMNS}`,
+        [slug, title, content, contentHash(content), by],
       )
       return toRecord(res.rows[0])
     },
 
-    async putIfMatch(slug, { title, content, by = null }, ifMatch): Promise<PutResult> {
-      const updated = await pool.query(
-        `UPDATE pages
-            SET title = $2, content = $3, version = version + 1,
-                updated_at = now(), updated_by = $4
-          WHERE slug = $1 AND version = $5
-          RETURNING slug, title, content, version, updated_at, updated_by`,
-        [slug, title, content, by, ifMatch],
-      )
-      if (updated.rows[0]) return { ok: true, record: toRecord(updated.rows[0]) }
+    putIfMatch: (slug, data, ifMatch) => putWhere(slug, data, 'version', ifMatch),
 
-      const current = await pool.query(
-        'SELECT version, EXTRACT(EPOCH FROM updated_at) * 1000 AS updated_at_ms FROM pages WHERE slug = $1',
-        [slug],
-      )
-      if (!current.rows[0]) return { ok: false, reason: 'missing' }
-      return {
-        ok: false,
-        reason: 'conflict',
-        current: {
-          version: Number(current.rows[0].version),
-          updatedAt: Number(current.rows[0].updated_at_ms),
-        },
-      }
-    },
+    putIfHash: (slug, data, hash) => putWhere(slug, data, 'content_hash', hash),
 
     async create(slug, { title, content, by = null }): Promise<CreateResult> {
       try {
         const res = await pool.query(
-          `INSERT INTO pages (slug, title, content, version, updated_by)
-           VALUES ($1, $2, $3, 1, $4)
-           RETURNING slug, title, content, version, updated_at, updated_by`,
-          [slug, title, content, by],
+          `INSERT INTO pages (slug, title, content, content_hash, version, updated_by)
+           VALUES ($1, $2, $3, $4, 1, $5)
+           RETURNING ${RECORD_COLUMNS}`,
+          [slug, title, content, contentHash(content), by],
         )
         return { ok: true, record: toRecord(res.rows[0]) }
       } catch (e) {
@@ -256,27 +303,9 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
       }
     },
 
-    async deleteIfMatch(slug, ifMatch): Promise<DeleteResult> {
-      const removed = await pool.query(
-        'DELETE FROM pages WHERE slug = $1 AND version = $2 RETURNING slug',
-        [slug, ifMatch],
-      )
-      if ((removed.rowCount ?? 0) > 0) return { ok: true }
+    deleteIfMatch: (slug, ifMatch) => deleteWhere(slug, 'version', ifMatch),
 
-      const current = await pool.query(
-        'SELECT version, EXTRACT(EPOCH FROM updated_at) * 1000 AS updated_at_ms FROM pages WHERE slug = $1',
-        [slug],
-      )
-      if (!current.rows[0]) return { ok: false, reason: 'missing' }
-      return {
-        ok: false,
-        reason: 'conflict',
-        current: {
-          version: Number(current.rows[0].version),
-          updatedAt: Number(current.rows[0].updated_at_ms),
-        },
-      }
-    },
+    deleteIfHash: (slug, hash) => deleteWhere(slug, 'content_hash', hash),
 
     async delete(slug) {
       const res = await pool.query('DELETE FROM pages WHERE slug = $1', [slug])
