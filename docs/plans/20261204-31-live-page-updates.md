@@ -3,7 +3,7 @@ issue: 31
 title: Live-update open pages when the page is saved elsewhere
 type: feature
 branch: feature/31-live-page-updates
-status: implemented
+status: in-review
 created: 2026-12-04
 mode: automated
 manual_review: deployed
