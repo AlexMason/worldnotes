@@ -139,6 +139,23 @@ describe('createLiveSync', () => {
     expect(t.editor.setContent).toHaveBeenCalledWith('remote text')
   })
 
+  it('re-checks on its own when the pending save failed (no onSave)', async () => {
+    vi.useFakeTimers()
+    try {
+      const t = setup()
+      t.live.follow('a')
+      t.setSaving(true)
+      t.server.set('a', snap('a', 2, 'remote text'))
+      t.stream().emit({ version: 2 })
+      await settle()
+      t.setSaving(false) // the save failed: nothing calls recheck()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(t.editor.setContent).toHaveBeenCalledWith('remote text')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not apply a snapshot whose version it already holds', async () => {
     const t = setup()
     t.live.follow('a')

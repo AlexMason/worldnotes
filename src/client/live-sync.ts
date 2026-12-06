@@ -38,6 +38,11 @@ export interface LiveSync {
   recheck(): void
 }
 
+/** Re-check delay while a save is pending or in flight. A landed save
+ *  re-checks at once (`recheck` from `onSave`); a FAILED save calls nothing,
+ *  so this timer is what eventually evaluates the recorded state. */
+const SAVE_RETRY_MS = 2000
+
 export function createLiveSync(deps: LiveSyncDeps): LiveSync {
   const open =
     deps.eventSource ??
@@ -48,6 +53,14 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
   let warnedDeleted = false
   let running = false
   let rerun = false
+  let retry: ReturnType<typeof setTimeout> | undefined
+
+  function retryLater(): void {
+    retry ??= setTimeout(() => {
+      retry = undefined
+      void evaluate()
+    }, SAVE_RETRY_MS)
+  }
 
   const isClean = (editor: LiveEditor, page: string): boolean =>
     editor.getContent() === deps.store.syncedText(page)
@@ -82,9 +95,10 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
   async function onVersion(editor: LiveEditor, page: string): Promise<void> {
     const snap = await deps.store.snapshot(page)
     if (!snap) return
-    // The world moved on during the fetch: another page is shown, the fetch
-    // followed a redirect elsewhere, or a save started.
-    const stale = slug !== page || snap.slug !== page || editor.isSaving()
+    if (editor.isSaving()) return retryLater() // a save started during the fetch
+    // The world moved on during the fetch: another page is shown, or the
+    // fetch followed a redirect elsewhere.
+    const stale = slug !== page || snap.slug !== page
     if (stale || snap.version === deps.store.versionOf(page)) return
     if (isClean(editor, page)) {
       deps.store.adopt(snap)
@@ -104,7 +118,8 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
     const editor = deps.editor()
     const page = slug
     const state = latest
-    if (!editor || page === null || state === null || editor.isSaving()) return
+    if (!editor || page === null || state === null) return
+    if (editor.isSaving()) return retryLater()
     if (state.version === null) return onGone(editor, page, state.movedTo)
     // Equal: up to date (or our own save echoed back).
     if (state.version !== deps.store.versionOf(page)) await onVersion(editor, page)
