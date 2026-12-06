@@ -101,6 +101,32 @@ describe('reader live script', () => {
     expect(document.title).toBe('Old — Site')
   })
 
+  it('retries a version whose fetch failed when the stream re-sends it', async () => {
+    fetchMock
+      .mockRejectedValueOnce(new Error('502 during deploy'))
+      .mockResolvedValueOnce(new Response(readerDoc('New — Site', 'Home', '<p>new text</p>')))
+    const es = run('page', 3)
+    es.emit({ version: 4 })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    // Reconnect: the stream sends the current state again.
+    es.emit({ version: 4 })
+    await vi.waitFor(() => expect(document.title).toBe('New — Site'))
+  })
+
+  it('fetches again for a newer version that arrived mid-fetch', async () => {
+    let first!: (r: Response) => void
+    fetchMock
+      .mockImplementationOnce(() => new Promise<Response>((r) => (first = r)))
+      .mockResolvedValueOnce(new Response(readerDoc('V5 — Site', 'Home', '<p>v5</p>')))
+    const es = run('page', 3)
+    es.emit({ version: 4 })
+    es.emit({ version: 5 }) // while v4 is still loading
+    expect(fetchMock).toHaveBeenCalledOnce()
+    first(new Response(readerDoc('V4 — Site', 'Home', '<p>v4</p>')))
+    await vi.waitFor(() => expect(document.title).toBe('V5 — Site'))
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('goes to the new address when the page moved', () => {
     const replace = vi.spyOn(window.location, 'replace').mockImplementation(vi.fn())
     const es = run('old', 3)

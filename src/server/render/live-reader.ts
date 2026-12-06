@@ -7,11 +7,18 @@
 // simply stays static, like before. Hand-written ES5 string (like
 // SW_REGISTER_SCRIPT): bundler/tsx transforms must not be able to rewrite it.
 
+// `v` is the version the page SHOWS: it only advances once a swap landed, so
+// a failed fetch (a deploy's 502, offline) is retried by the next state —
+// the stream re-sends the current one on reconnect. `want` is the newest
+// version the stream announced; `again` marks a state that arrived while a
+// fetch was running (it is re-checked when that fetch ends — never a
+// retry loop on its own).
 const LIVE_READER_SOURCE = `function(slug,v){
 if(!window.EventSource||!window.fetch||!window.DOMParser)return;
 var es=new EventSource('/api/page-events?slug='+encodeURIComponent(slug));
-var busy=false,again=false;
+var busy=false,again=false,want=v;
 function pull(){
+var target=want;
 busy=true;
 fetch(location.href.split('#')[0],{cache:'no-cache',credentials:'same-origin'})
 .then(function(r){return r.ok?r.text():null})
@@ -22,18 +29,18 @@ var a=document.querySelector('article.wn-article'),na=doc.querySelector('article
 var c=document.querySelector('.wn-crumbs'),nc=doc.querySelector('.wn-crumbs');
 if(!a||!na||!c||!nc)return;
 a.replaceWith(na);c.replaceWith(nc);document.title=doc.title;
+v=target;
 })
 .catch(function(){})
-.then(function(){busy=false;if(again){again=false;pull()}});
+.then(function(){busy=false;if(again){again=false;if(want!==v)pull()}});
 }
 es.addEventListener('page',function(e){
 var d;try{d=JSON.parse(e.data)}catch(_){return}
 if(d.movedTo){es.close();location.replace('/'+d.movedTo.split('/').map(encodeURIComponent).join('/'));return}
 if(d.version===null){es.close();location.reload();return}
-if(d.version===v)return;
-v=d.version;
+want=d.version;
 if(busy){again=true;return}
-pull();
+if(want!==v)pull();
 });
 }`
 
