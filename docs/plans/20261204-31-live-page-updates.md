@@ -189,7 +189,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 ## Steps
 
 - [x] 1. Add the in-process live hub `src/server/live.ts` with its unit tests.
-- [ ] 2. Add `GET /api/page-events` (`src/server/routes/page-events.ts`), wire the hub into `app.ts` (`invalidate` → `notify`, `preClose` → `closeAll`), with integration tests over a real socket.
+- [x] 2. Add `GET /api/page-events` (`src/server/routes/page-events.ts`), wire the hub into `app.ts` (`invalidate` → `notify`, `preClose` → `closeAll`), with integration tests over a real socket.
 - [ ] 3. Switch reader article HTML and `GET /api/pages/*` to `no-cache`, add the `GET /api/pages/*` 304 path, mix the version into the reader ETag; update and extend the route tests.
 - [ ] 4. Add the reader live script (`src/server/render/live-reader.ts`), embed it on reader article pages, with node assertions and happy-dom behavior tests.
 - [ ] 5. Store bookkeeping: `syncedText`, `snapshot`, `adopt`, seed content; `createStoreEvents` "Load theirs" passes the snapshot; update `main.ts` hook; tests.
@@ -209,6 +209,7 @@ Manual test steps (after deploy, `manual_review: deployed`):
 ## Implementation notes
 
 - 2026-12-05 (minor): `LiveHub.subscribe` takes an optional third argument `close` — the hub has to end each stream itself for `closeAll` to close every stream as designed. `LiveHubDeps` also takes `maxStreams` (default `MAX_LIVE_STREAMS`), the injection point the Testing section asks for.
+- 2026-12-05 (minor): the route subscribes *before* hijacking (not after) so a full hub can still answer a normal `503`; the hub delivers the initial state asynchronously, after the stream head is written.
 
 ## Review
 
