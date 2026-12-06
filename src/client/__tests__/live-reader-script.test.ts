@@ -1,7 +1,7 @@
 // ─── Reader live-update inline script, run in happy-dom ──────────────────────
 
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
-import { liveReaderScript } from '../../server/render/live-reader'
+import { JITTER_MS, liveReaderScript } from '../../server/render/live-reader'
 
 class FakeEventSource {
   static last: FakeEventSource | null = null
@@ -49,6 +49,8 @@ describe('reader live script', () => {
     vi.stubGlobal('fetch', fetchMock)
     document.title = 'Old — Site'
     document.body.innerHTML = READER_BODY
+    // No jitter by default (each test that cares sets its own).
+    vi.spyOn(Math, 'random').mockReturnValue(0)
   })
 
   afterEach(() => {
@@ -120,11 +122,27 @@ describe('reader live script', () => {
       .mockResolvedValueOnce(new Response(readerDoc('V5 — Site', 'Home', '<p>v5</p>')))
     const es = run('page', 3)
     es.emit({ version: 4 })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
     es.emit({ version: 5 }) // while v4 is still loading
-    expect(fetchMock).toHaveBeenCalledOnce()
     first(new Response(readerDoc('V4 — Site', 'Home', '<p>v4</p>')))
     await vi.waitFor(() => expect(document.title).toBe('V5 — Site'))
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits a random delay of up to JITTER_MS before refetching', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(Math, 'random').mockReturnValue(0.5)
+      fetchMock.mockResolvedValue(new Response(readerDoc('New — Site', 'Home', '<p>new</p>')))
+      const es = run('page', 3)
+      es.emit({ version: 4 })
+      await vi.advanceTimersByTimeAsync(JITTER_MS / 2 - 1)
+      expect(fetchMock).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(fetchMock).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('goes to the new address when the page moved', () => {

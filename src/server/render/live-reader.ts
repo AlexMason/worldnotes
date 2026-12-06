@@ -7,19 +7,26 @@
 // simply stays static, like before. Hand-written ES5 string (like
 // SW_REGISTER_SCRIPT): bundler/tsx transforms must not be able to rewrite it.
 
+/** Upper bound of the random refetch delay, in ms. */
+export const JITTER_MS = 1000
+
 // `v` is the version the page SHOWS: it only advances once a swap landed, so
 // a failed fetch (a deploy's 502, offline) is retried by the next state —
 // the stream re-sends the current one on reconnect. `want` is the newest
 // version the stream announced; `again` marks a state that arrived while a
 // fetch was running (it is re-checked when that fetch ends — never a
-// retry loop on its own).
+// retry loop on its own). Every reader of the page hears a save at the same
+// moment, and the save just evicted the render cache: a random delay of up to
+// JITTER_MS spreads the refetches so the first re-fills the cache and the rest
+// hit it, instead of N concurrent renders per autosave.
 const LIVE_READER_SOURCE = `function(slug,v){
 if(!window.EventSource||!window.fetch||!window.DOMParser)return;
 var es=new EventSource('/api/page-events?slug='+encodeURIComponent(slug));
 var busy=false,again=false,want=v;
 function pull(){
-var target=want;
 busy=true;
+setTimeout(function(){
+var target=want;
 fetch(location.href.split('#')[0],{cache:'no-cache',credentials:'same-origin'})
 .then(function(r){return r.ok?r.text():null})
 .then(function(html){
@@ -33,6 +40,7 @@ v=target;
 })
 .catch(function(){})
 .then(function(){busy=false;if(again){again=false;if(want!==v)pull()}});
+},Math.random()*${JITTER_MS});
 }
 es.addEventListener('page',function(e){
 var d;try{d=JSON.parse(e.data)}catch(_){return}
