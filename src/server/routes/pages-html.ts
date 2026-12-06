@@ -34,6 +34,8 @@ import { snippetHtml } from '../pages/snippet'
 
 /** Results on one /search page (each carries a ts_headline snippet). */
 const SEARCH_PAGE_LIMIT = 50
+/** Same cap as the APIs' `q`/`query`: long queries cost seconds of ranking. */
+const MAX_SEARCH_TERMS = 200
 
 export interface PageHtmlDeps {
   config: ServerConfig
@@ -503,6 +505,9 @@ export async function registerPageHtmlRoutes(
       terms = decodeURIComponent((req.params as { '*': string })['*']).trim()
     } catch {
       return reply.code(400).send({ error: 'malformed search terms' })
+    }
+    if (terms.length > MAX_SEARCH_TERMS) {
+      return reply.code(400).send({ error: 'search terms too long' })
     }
     const html = layout({
       title: `Search: ${terms}`,
