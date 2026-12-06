@@ -213,7 +213,55 @@ Manual test steps (after deploy, `manual_review: deployed`):
 - 2026-12-05 (amendment, agreed with the user): dropped the `GET /api/pages/*` 304 path from Decision 13, Design, Testing and steps 3 and 8. The endpoint's ETag is the bare version, which restarts at 1 when a page is deleted and recreated; a 304 could then hand a browser's cached copy of the deleted page to the editor under a valid version, and its next save would silently overwrite the new page.
 - 2026-12-05 (minor): `createEditorSave` now calls `onSave` after the finished save leaves the in-flight set (it used to run inside it), so `isSaving()` is already false when the live-sync re-check runs from `onSave`. An exception thrown by `onSave` no longer counts as a failed save.
 - 2026-12-05 (minor): `LivePageState` lives in `src/shared/dto.ts` (wire format shared by the server hub/route and `live-sync.ts`) instead of `src/server/live.ts`, so the client does not import server code.
+- 2026-12-05 (minor, review): `LiveSync.close()` was removed from the designed interface: nothing called it (`main.ts` never tears the editor down). The editor slice type is named `LiveEditor`.
+- 2026-12-05 (minor, review): Decision 10's "re-check after every save settles" is done in two ways. A save that lands calls `recheck` from `onSave`; a save that fails calls nothing, so a state deferred because a save was pending is also re-checked by a 2 s timer. An exception thrown by `onSave` is now logged rather than escaping `saveNow`.
+- 2026-12-05 (minor, review): Decision 11 detail. Before reloading for `movedTo`, a clean editor makes one `snapshot` round trip and then checks that it still follows the slug. This lets the editor's *own* move response arrive first, so that move is not thrown away by a reload.
+- 2026-12-05 (minor, review): Decision 12 detail. The "deleted elsewhere" warning has its own toast id (`wn-live-deleted`) and lasts 6 s instead of staying until dismissed, so it cannot hide, or outlive, an "Updated" toast.
+- 2026-12-05 (minor, review): Reader script, two details.
+  - The shown version `v` advances only after a successful swap, so a failed fetch is retried when the stream sends that state again.
+  - Each refetch waits a random delay of up to `JITTER_MS` (1 s). The first refetch re-fills the render cache and later ones hit it, so N open readers do not cause N concurrent renders per save.
+- 2026-12-05 (minor, review): `createStoreEvents.onConflict` dismisses `wn-conflict` before showing it again, so "Load theirs" always holds the newest snapshot. `main.ts`'s `loadServer` re-checks live state afterwards.
 
 ## Review
 
 Mode: sub-agents
+
+Reviewers: Lens A (plan conformance & correctness), Lens B (code quality), Lens C (security & scalability), each with a fresh context.
+
+### Fixed (related)
+
+| Finding | Lens | Severity | Fix |
+| ------- | ---- | -------- | --- |
+| A client that disconnects while its request waits in the async `onRequest` hooks (session/role lookup) never released its stream slot or heartbeat timer. Reproduced by A and C, and confirmed by a new test that fails without the fix. | A, C | major | `b6d1779` |
+| "Load theirs" kept the first conflict's snapshot, because `notify()` ignores an id still on screen, so it loaded an old version and nothing corrected it. | A | major | `45b4d07` |
+| No log when the stream cap refuses a connection. | B | minor | `a40a4d0` |
+| Unused `LiveSync.close()`. | B | minor | `5f3f05d` |
+| `step()` mixed guards, the gone/moved branch and fetch-then-apply. | B | minor | `940564f` |
+| The "deleted" and "updated" toasts shared an id and could hide each other; the sticky deleted warning outlived a recreation. | A | minor | `53192ee` |
+| The editor's own move could reload the page if its event arrived before the move response (traced in code, not reproduced). | A | minor | `1b9deb1` |
+| A state deferred during a save that then failed was never re-checked. | A | minor | `ea8d526` |
+| The reader recorded the new version before its fetch succeeded, so a failed fetch left the page stale even after a reconnect. | A | minor | `629e84d` |
+| Every open reader re-rendered the page at once after each save, while the render cache was freshly evicted. | C | minor | `862b046` |
+| `versions` and `synced` were updated by hand in pairs at about ten sites. | B | minor | `b981c32` |
+| An exception thrown by `onSave` escaped `saveNow` (an unhandled rejection from the debounce timer). | B | minor | `cb713f0` |
+| Untested branches: coalescing, navigating away mid-fetch, a redirected snapshot, the deleted warning re-arming, the reader's mid-fetch re-pull, the synced text following `followMove`. | B | minor | `4e7c0a3` (reader tests in `629e84d`) |
+
+After the fixes, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run test:coverage` (with `WN_TEST_PG_URL`; 86 files, 1494 tests, 94.9% statements and 89.3% branches) and `npm run build` all pass. A browser smoke test of the editor showed a remote save applied in place, the conflict toast with "Load theirs", a remote move followed, and the deleted warning.
+
+### Deferred (nits, automated mode)
+
+- B7: `MAX_AGE` in `pages-html.ts` now holds `'public, no-cache'`; rename it to e.g. `ARTICLE_CACHE_CONTROL`.
+- B8: `LiveHub.closeAll` logs close failures with an empty slug.
+- B9: `pages-html.test.ts` pins the inline-script call syntax (`("live/page",1)`); it could compare against `liveReaderScript('live/page', 1)` instead.
+- B10: the 503 test's retry loop in `page-events.test.ts` has no cap on attempts.
+- B11: the inline reader script is compact ES5 with one-letter names; `SEARCH_SCRIPT` is indented and readable.
+
+### Dismissed
+
+- C (not a finding by its own account): one `stateOf` lookup per subscriber when many clients reconnect at once. The cost is bounded by the 1000-stream cap; sharing lookups would be an optimisation, not a fix.
+
+### Unrelated
+
+None found.
+
+Sign-off: given at plan approval (manual_review: deployed)

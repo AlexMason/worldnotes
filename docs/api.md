@@ -409,9 +409,10 @@ already cached publicly-cached stay readable at the cache until they expire
   unchanged — and `Vary: Cookie`; the ETag mixes in the page version;
   viewer shares the anonymous render cache, chrome differs per session).
   **Live updates:** an open page follows `GET /api/page-events` — the
-  reading view through a small inline script that swaps the article,
-  breadcrumbs and title in place (a moved page goes to its new address, a
-  deleted one reloads into the 404); the editor applies a save made
+  reading view through a small inline script that, after a random delay of
+  up to 1 s (so the readers of a busy page do not all re-render it at once),
+  swaps the article, breadcrumbs and title in place (a moved page goes to its
+  new address, a deleted one reloads into the 404); the editor applies a save made
   elsewhere to a buffer without unsaved changes and otherwise shows the
   conflict toast (_Load theirs_). Without JavaScript or `EventSource` the
   reading view is unchanged and static. While `requireLogin` is on, anonymous
