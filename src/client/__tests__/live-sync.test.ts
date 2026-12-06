@@ -164,6 +164,22 @@ describe('createLiveSync', () => {
     expect(dirty.deps.goTo).not.toHaveBeenCalled()
   })
 
+  it("does not reload for the editor's own move announced before its response", async () => {
+    const t = setup()
+    t.live.follow('a')
+    let finish!: () => void
+    t.store.snapshot.mockImplementationOnce(
+      () => new Promise((r) => (finish = () => r(snap('b', 1, 'v1 text')))),
+    )
+    t.stream().emit({ version: null, movedTo: 'b' })
+    await settle()
+    // The move response lands meanwhile: the surface re-follows the new slug.
+    t.live.follow('b')
+    finish()
+    await settle()
+    expect(t.deps.goTo).not.toHaveBeenCalled()
+  })
+
   it('a deleted page warns once and keeps the buffer', async () => {
     const t = setup()
     t.live.follow('a')

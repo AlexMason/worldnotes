@@ -53,10 +53,16 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
     editor.getContent() === deps.store.syncedText(page)
 
   /** The page is gone: moved (follow it when clean) or deleted (warn once). */
-  function onGone(editor: LiveEditor, page: string, movedTo: string | undefined): void {
+  async function onGone(editor: LiveEditor, page: string, movedTo: string | undefined) {
     if (movedTo !== undefined) {
       // Dirty: the pending save follows the move (409 movedTo) on its own.
-      if (isClean(editor, page)) deps.goTo(movedTo)
+      if (!isClean(editor, page)) return
+      // This may be THIS editor's own move, announced before its response
+      // arrived. One round trip lets that response land: it re-keys the
+      // page and re-follows the stream, and the in-place move (undo history,
+      // toast) must not be thrown away by a reload.
+      await deps.store.snapshot(page)
+      if (slug === page && !editor.isSaving() && isClean(editor, page)) deps.goTo(movedTo)
       return
     }
     if (!warnedDeleted && deps.store.versionOf(page) !== null) {
