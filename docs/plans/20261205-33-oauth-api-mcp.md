@@ -558,3 +558,7 @@ B13 (session move log recorded raw input) was resolved by R6: the service logs n
 **Dismissed:** none.
 
 Checks after the fixes: typecheck, lint, Prettier clean; `test:coverage` with Postgres 98 files / 1685 tests passed, 95.0 % statements, 89.1 % branches.
+
+Update from `main`: none needed (`origin/main` 1fcda47 is already an ancestor of the branch).
+
+Hand-over at: 416d120
