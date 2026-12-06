@@ -17,9 +17,12 @@ import type { EditorInstance } from '../core/types'
 import type { LivePageState } from '../shared/dto'
 import type { ApiPageStore, PageSnapshotDto } from './api-page-store'
 
+/** The slice of the editor live sync reads and drives. */
+export type LiveEditor = Pick<EditorInstance, 'getContent' | 'setContent' | 'isSaving' | 'notify'>
+
 export interface LiveSyncDeps {
   store: Pick<ApiPageStore, 'versionOf' | 'syncedText' | 'snapshot' | 'adopt'>
-  editor: () => Pick<EditorInstance, 'getContent' | 'setContent' | 'isSaving' | 'notify'> | null
+  editor: () => LiveEditor | null
   /** The existing conflict toast ("Load theirs"). */
   conflict(snapshot: PageSnapshotDto): void
   /** The followed page moved: show it at its new address. */
@@ -46,43 +49,36 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
   let running = false
   let rerun = false
 
-  async function step(): Promise<void> {
-    const editor = deps.editor()
-    const page = slug
-    const state = latest
-    if (!editor || page === null || state === null || editor.isSaving()) return
-    const clean = (): boolean => editor.getContent() === deps.store.syncedText(page)
+  const isClean = (editor: LiveEditor, page: string): boolean =>
+    editor.getContent() === deps.store.syncedText(page)
 
-    if (state.version === null) {
-      if (state.movedTo !== undefined) {
-        // Dirty: the pending save follows the move (409 movedTo) on its own.
-        if (clean()) deps.goTo(state.movedTo)
-        return
-      }
-      if (!warnedDeleted && deps.store.versionOf(page) !== null) {
-        warnedDeleted = true
-        editor.notify({
-          id: 'wn-live',
-          message: 'This page was deleted elsewhere.',
-          type: 'warning',
-          duration: 0,
-        })
-      }
+  /** The page is gone: moved (follow it when clean) or deleted (warn once). */
+  function onGone(editor: LiveEditor, page: string, movedTo: string | undefined): void {
+    if (movedTo !== undefined) {
+      // Dirty: the pending save follows the move (409 movedTo) on its own.
+      if (isClean(editor, page)) deps.goTo(movedTo)
       return
     }
+    if (!warnedDeleted && deps.store.versionOf(page) !== null) {
+      warnedDeleted = true
+      editor.notify({
+        id: 'wn-live',
+        message: 'This page was deleted elsewhere.',
+        type: 'warning',
+        duration: 0,
+      })
+    }
+  }
 
-    if (state.version === deps.store.versionOf(page)) return // up to date (or our own save)
+  /** A version other than the one held: fetch it, then adopt it or raise the conflict. */
+  async function onVersion(editor: LiveEditor, page: string): Promise<void> {
     const snap = await deps.store.snapshot(page)
-    if (
-      !snap ||
-      slug !== page ||
-      snap.slug !== page ||
-      snap.version === deps.store.versionOf(page) ||
-      editor.isSaving()
-    ) {
-      return
-    }
-    if (clean()) {
+    if (!snap) return
+    // The world moved on during the fetch: another page is shown, the fetch
+    // followed a redirect elsewhere, or a save started.
+    const stale = slug !== page || snap.slug !== page || editor.isSaving()
+    if (stale || snap.version === deps.store.versionOf(page)) return
+    if (isClean(editor, page)) {
       deps.store.adopt(snap)
       editor.setContent(snap.content)
       editor.notify({
@@ -94,6 +90,16 @@ export function createLiveSync(deps: LiveSyncDeps): LiveSync {
     } else {
       deps.conflict(snap)
     }
+  }
+
+  async function step(): Promise<void> {
+    const editor = deps.editor()
+    const page = slug
+    const state = latest
+    if (!editor || page === null || state === null || editor.isSaving()) return
+    if (state.version === null) return onGone(editor, page, state.movedTo)
+    // Equal: up to date (or our own save echoed back).
+    if (state.version !== deps.store.versionOf(page)) await onVersion(editor, page)
   }
 
   /** One evaluation at a time; a state arriving meanwhile re-runs it once. */
