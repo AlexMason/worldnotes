@@ -11,7 +11,7 @@ import { seal } from '../auth/session'
 import type { OAuthRepository } from '../oauth/repository'
 import type { CimdResult } from '../oauth/cimd'
 import { hashCredential, newCredential, pkceChallenge } from '../oauth/tokens'
-import { redirectAllowed } from '../routes/oauth-as'
+import { redirectAllowed } from '../oauth/redirect-uris'
 import { appClient, machineClient } from './helpers/oauth-contract'
 
 const PUBLIC = 'https://wiki.test'
@@ -393,6 +393,24 @@ describe('OAuth authorization server', () => {
     expect((await post({ cookie: user, origin: ORIGIN })).statusCode).toBe(400)
   })
 
+  it('an approval posted after the app was blocked is refused, not redirected', async () => {
+    const consent = await h.app.inject({
+      method: 'GET',
+      url: authorizeUrl(),
+      headers: { cookie: user },
+    })
+    await h.oauth.setBlocked('app-1', true)
+    const res = await h.app.inject({
+      method: 'POST',
+      url: '/oauth/authorize',
+      headers: { cookie: user, origin: ORIGIN, ...FORM },
+      payload: form({ request: sealedRequest(consent.body), decision: 'approve' }),
+    })
+    expect(res.statusCode).toBe(400)
+    expect(res.headers.location).toBeUndefined()
+    expect(res.body).toContain('no longer allowed to connect')
+  })
+
   describe('authorization_code grant', () => {
     it('a code works once; a replay revokes what it issued', async () => {
       const { code, access_token, refresh_token } = await tokensViaCode()
@@ -489,6 +507,13 @@ describe('OAuth authorization server', () => {
       h.clock.now += 31 * 24 * 3_600_000
       expect((await refresh(second.refresh_token)).json().error).toBe('invalid_grant')
     })
+
+    it('refuses a resource other than the MCP endpoint', async () => {
+      const first = await tokensViaCode()
+      expect((await refresh(first.refresh_token, { resource: API })).json().error).toBe(
+        'invalid_target',
+      )
+    })
   })
 
   describe('client_credentials grant', () => {
@@ -550,6 +575,12 @@ describe('OAuth authorization server', () => {
       expect(mismatch.json().error).toBe('invalid_request')
     })
 
+    it('answers a malformed %-escape in Basic credentials with invalid_request', async () => {
+      const res = await cc({}, `Basic ${Buffer.from('%zz:secret').toString('base64')}`)
+      expect(res.statusCode).toBe(400)
+      expect(res.json().error).toBe('invalid_request')
+    })
+
     it('pins the token to the client’s surface and its role’s scopes', async () => {
       expect((await cc({ resource: MCP }, basic('m-1', secret))).json().error).toBe(
         'invalid_target',
@@ -573,6 +604,12 @@ describe('OAuth authorization server', () => {
 
     it('a public client cannot use it', async () => {
       expect((await cc({ client_id: 'app-1' })).json().error).toBe('unauthorized_client')
+    })
+
+    it('a public client presenting a secret fails client authentication', async () => {
+      const res = await cc({ client_id: 'app-1', client_secret: 'anything' })
+      expect(res.statusCode).toBe(401)
+      expect(res.json().error).toBe('invalid_client')
     })
 
     it('a rotated secret stops working at once', async () => {
@@ -675,6 +712,16 @@ describe('OAuth authorization server', () => {
       h.clock.now += 11 * 60_000
       await h.app.inject({ method: 'GET', url: cimdUrl(), headers: { cookie: user } })
       expect(h.cimdCalls).toEqual([CIMD_ID, CIMD_ID])
+    })
+
+    it('checks the document for a signed-out visitor but stores the app only once someone signs in', async () => {
+      const anonymous = await h.app.inject({ method: 'GET', url: cimdUrl() })
+      expect(anonymous.statusCode).toBe(302)
+      expect(anonymous.headers.location).toMatch(/^\/oidc\/login\?returnTo=/)
+      expect(await h.oauth.getClient(CIMD_ID)).toBeNull()
+
+      await h.app.inject({ method: 'GET', url: cimdUrl(), headers: { cookie: user } })
+      expect(await h.oauth.getClient(CIMD_ID)).toMatchObject({ kind: 'cimd', name: 'Example App' })
     })
 
     it('refuses a document the fetcher rejected, and a blocked client', async () => {
