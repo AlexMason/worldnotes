@@ -629,9 +629,13 @@ export async function registerOAuthServer(
             `this client may only access ${endpoints.resources[client.surface]}`,
           )
         }
+        // RFC 6749 §3.3: grant what the client's role allows of what it asked
+        // for (clients commonly ask for every advertised scope); the response's
+        // `scope` says what was granted. Nothing grantable is an error.
         const allowed = roleScopes(client.role)
-        const scopes = p.scope?.trim() ? parseScopes(p.scope) : allowed
-        if (scopes === null || !scopes.every((s) => allowed.includes(s))) {
+        const requested = p.scope?.trim() ? parseScopes(p.scope) : allowed
+        const scopes = requested?.filter((s) => allowed.includes(s)) ?? []
+        if (scopes.length === 0) {
           return oauthError(
             reply,
             400,

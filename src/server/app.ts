@@ -48,6 +48,14 @@ import { registerFormBody } from './oauth/form-body'
 import { registerOAuthServer } from './routes/oauth-as'
 import { registerApiV1Routes } from './routes/api-v1'
 import { createPageOperations } from './pages/operations'
+import { registerMcpRoutes } from './routes/mcp'
+
+/** The app version (package.json), reported by the MCP server. */
+const APP_VERSION = (
+  JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as {
+    version: string
+  }
+).version
 
 /**
  * URL of the client entry script, versioned by its CONTENT. The entry keeps a
@@ -274,6 +282,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       '/oauth/token',
       '/oauth/revoke',
       '/api/v1/*',
+      '/mcp',
     ])
     await registerOAuthServer(app, {
       endpoints,
@@ -298,6 +307,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     }
     const operations = createPageOperations({ pages: deps.pages, service: pageService })
     await registerApiV1Routes(app, { bearer, operations })
+    await registerMcpRoutes(app, { bearer, operations, version: APP_VERSION })
   }
 
   await registerPageApiRoutes(app, {

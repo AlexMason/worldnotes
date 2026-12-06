@@ -557,7 +557,14 @@ describe('OAuth authorization server', () => {
       expect(await h.oauth.findToken(hashCredential(mcp.json().access_token))).toMatchObject({
         resource: MCP,
       })
+      // Asking for more than the role allows grants the allowed part (RFC 6749 §3.3)…
+      const partial = await cc({ scope: 'pages:read pages:write' }, basic('m-viewer', secret))
+      expect(partial.json().scope).toBe('pages:read')
+      // …and nothing grantable is an error.
       expect((await cc({ scope: 'pages:write' }, basic('m-viewer', secret))).json().error).toBe(
+        'invalid_scope',
+      )
+      expect((await cc({ scope: 'pages:admin' }, basic('m-viewer', secret))).json().error).toBe(
         'invalid_scope',
       )
     })
