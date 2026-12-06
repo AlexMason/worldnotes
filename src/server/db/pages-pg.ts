@@ -53,7 +53,8 @@ interface ListRow {
 }
 
 function toListItem(row: ListRow): PageListItem {
-  return { slug: row.slug, title: row.title, updatedAt: Number(row.updated_at_ms) }
+  // Whole milliseconds, like Date#getTime on full records (timestamps carry µs).
+  return { slug: row.slug, title: row.title, updatedAt: Math.floor(Number(row.updated_at_ms)) }
 }
 
 const RESOLVE_ALIAS_SQL = `SELECT p.slug FROM page_aliases a JOIN pages p ON p.id = a.page_id WHERE a.slug = $1`
@@ -127,7 +128,7 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
     if (!row) return null
     return {
       version: Number(row.version),
-      updatedAt: Number(row.updated_at_ms),
+      updatedAt: Math.floor(Number(row.updated_at_ms)),
       contentHash: row.content_hash,
     }
   }
