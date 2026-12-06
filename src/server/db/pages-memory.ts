@@ -14,12 +14,18 @@ import type {
   PageWrite,
   PagesRepository,
   PutResult,
+  SearchHit,
 } from './repository'
 import { computeRowUpdates, moveSuccess, planMove } from './page-move'
 import { contentHash } from '../pages/content-hash'
+import { scorePage } from './search-memory'
 
 /** A seed row; `contentHash` is derived from `content` when omitted. */
 export type SeedPage = Omit<PageRecord, 'contentHash'> & { contentHash?: string }
+
+function toListItem(page: PageRecord): PageListItem {
+  return { slug: page.slug, title: page.title, updatedAt: page.updatedAt }
+}
 
 export function createMemoryPagesRepository(
   seed: SeedPage[] = [],
@@ -175,24 +181,39 @@ export function createMemoryPagesRepository(
       return moveSuccess(plan.moved, updates)
     },
 
-    async list(opts = {}) {
-      const { query, limit, scope } = opts
-      let items = [...pages.values()].sort((a, b) => b.updatedAt - a.updatedAt)
-      if (query) {
-        const needle = query.toLowerCase()
-        items = items.filter(
+    async list({ prefix, depth, after, limit }) {
+      const maxSegments =
+        depth === undefined ? Infinity : (prefix ? prefix.split('/').length : 0) + depth
+      return [...pages.values()]
+        .filter(
           (p) =>
-            p.slug.toLowerCase().includes(needle) ||
-            p.title.toLowerCase().includes(needle) ||
-            (scope !== 'name' && p.content.toLowerCase().includes(needle)),
+            (prefix === undefined || p.slug.startsWith(`${prefix}/`)) &&
+            p.slug.split('/').length <= maxSegments &&
+            (after === undefined || p.slug > after),
         )
+        .sort((a, b) => (a.slug < b.slug ? -1 : 1))
+        .slice(0, limit)
+        .map(toListItem)
+    },
+
+    async search({ query, limit }) {
+      const hits: SearchHit[] = []
+      for (const page of pages.values()) {
+        const scored = scorePage(query, page)
+        if (scored) hits.push({ ...toListItem(page), ...scored })
       }
-      const mapped: PageListItem[] = items.map((p) => ({
-        slug: p.slug,
-        title: p.title,
-        updatedAt: p.updatedAt,
-      }))
-      return limit ? mapped.slice(0, limit) : mapped
+      return hits.sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt).slice(0, limit)
+    },
+
+    async suggest({ query, limit }) {
+      const needle = query.toLowerCase()
+      return [...pages.values()]
+        .filter(
+          (p) => p.slug.toLowerCase().includes(needle) || p.title.toLowerCase().includes(needle),
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .slice(0, limit)
+        .map(toListItem)
     },
 
     async put(slug, data) {

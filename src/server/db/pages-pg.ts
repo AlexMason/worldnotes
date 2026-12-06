@@ -15,6 +15,7 @@ import type {
   PagesRepository,
   PutResult,
 } from './repository'
+import { SNIPPET_END, SNIPPET_START } from './repository'
 import { computeRowUpdates, moveSuccess, planMove } from './page-move'
 import { contentHash } from '../pages/content-hash'
 
@@ -43,6 +44,16 @@ function toRecord(row: Row): PageRecord {
     updatedAt: row.updated_at.getTime(),
     updatedBy: row.updated_by,
   }
+}
+
+interface ListRow {
+  slug: string
+  title: string
+  updated_at_ms: string | number
+}
+
+function toListItem(row: ListRow): PageListItem {
+  return { slug: row.slug, title: row.title, updatedAt: Number(row.updated_at_ms) }
 }
 
 const RESOLVE_ALIAS_SQL = `SELECT p.slug FROM page_aliases a JOIN pages p ON p.id = a.page_id WHERE a.slug = $1`
@@ -291,31 +302,68 @@ export function createPgPagesRepository(pool: SqlPool): PagesRepository {
       }
     },
 
-    async list(opts = {}) {
-      const limit = opts.limit ?? 500
-      const params: unknown[] = []
-      let where = ''
-      if (opts.query) {
-        // `scope: 'name'` leaves the body out: link suggestions want pages NAMED
-        // like the query, and body matches would crowd them out of the window.
-        const columns = opts.scope === 'name' ? ['slug', 'title'] : ['slug', 'title', 'content']
-        params.push(`%${opts.query.replace(/[%_\\]/g, '\\$&')}%`)
-        where = `WHERE ${columns.map((c) => `${c} ILIKE $1`).join(' OR ')}`
-      }
-      params.push(limit)
+    async list({ prefix, depth, after, limit }) {
+      // Slug charset has no LIKE metacharacters (`%`, `_`, `\`), so the prefix
+      // pattern is exact.
+      const maxSegments =
+        depth === undefined ? null : (prefix ? prefix.split('/').length : 0) + depth
       const res = await pool.query(
         `SELECT slug, title, EXTRACT(EPOCH FROM updated_at) * 1000 AS updated_at_ms
            FROM pages
-           ${where}
-          ORDER BY updated_at DESC
-          LIMIT $${params.length}`,
-        params,
+          WHERE ($1::text IS NULL OR slug LIKE $1 || '/%')
+            AND ($2::int IS NULL OR array_length(string_to_array(slug, '/'), 1) <= $2)
+            AND ($3::text IS NULL OR slug COLLATE "C" > $3)
+          ORDER BY slug COLLATE "C"
+          LIMIT $4`,
+        [prefix ?? null, maxSegments, after ?? null, limit],
       )
-      return res.rows.map((r: { slug: string; title: string; updated_at_ms: string | number }) => ({
-        slug: r.slug,
-        title: r.title,
-        updatedAt: Number(r.updated_at_ms),
-      })) as PageListItem[]
+      return res.rows.map(toListItem)
+    },
+
+    async search({ query, limit }) {
+      // Candidates: a full-text hit, or a trigram word-similarity hit (`<%`,
+      // pg_trgm.word_similarity_threshold) on title, slug or content — all
+      // GIN-indexed. ts_headline runs on the limited rows only.
+      const res = await pool.query(
+        `WITH q AS (SELECT websearch_to_tsquery('english', $1) AS tsq)
+         SELECT p.slug, p.title, p.updated_at_ms, p.score,
+                ts_headline('english', p.content, q.tsq, $3) AS snippet
+           FROM (SELECT s.slug, s.title, s.content, s.updated_at,
+                        EXTRACT(EPOCH FROM s.updated_at) * 1000 AS updated_at_ms,
+                        ts_rank_cd(s.search, q.tsq)
+                          + 2 * word_similarity($1, s.title)
+                          + word_similarity($1, s.slug)
+                          + 0.5 * word_similarity($1, s.content) AS score
+                   FROM pages s, q
+                  WHERE s.search @@ q.tsq OR $1 <% s.title OR $1 <% s.slug OR $1 <% s.content
+                  ORDER BY score DESC, s.updated_at DESC
+                  LIMIT $2) p, q
+          ORDER BY p.score DESC, p.updated_at DESC`,
+        [
+          query,
+          limit,
+          `StartSel=${SNIPPET_START},StopSel=${SNIPPET_END},MaxFragments=1,MaxWords=24,MinWords=8`,
+        ],
+      )
+      return res.rows.map((r: ListRow & { score: string | number; snippet: string }) => ({
+        ...toListItem(r),
+        score: Number(r.score),
+        snippet: r.snippet,
+      }))
+    },
+
+    async suggest({ query, limit }) {
+      // Link suggestions want pages NAMED like the query: the body is left
+      // out, so body matches cannot crowd them out of the window.
+      const res = await pool.query(
+        `SELECT slug, title, EXTRACT(EPOCH FROM updated_at) * 1000 AS updated_at_ms
+           FROM pages
+          WHERE slug ILIKE $1 OR title ILIKE $1
+          ORDER BY updated_at DESC
+          LIMIT $2`,
+        [`%${query.replace(/[%_\\]/g, '\\$&')}%`, limit],
+      )
+      return res.rows.map(toListItem)
     },
 
     async put(slug, { title, content, by = null, links }) {

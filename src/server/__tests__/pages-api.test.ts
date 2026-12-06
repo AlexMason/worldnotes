@@ -50,17 +50,38 @@ describe('pages API', () => {
   })
 
   describe('reads (public)', () => {
-    it('lists pages and searches by query', async () => {
-      await repo.put('one', { title: 'Alpha', content: 'body one' })
-      await new Promise((r) => setTimeout(r, 2))
+    it('lists pages in slug order and ranks search hits, title above body', async () => {
       await repo.put('two', { title: 'Beta', content: 'gamma text' })
+      await repo.put('one', { title: 'Alpha', content: 'body one' })
+      await repo.put('three', { title: 'Gamma', content: 'x' })
 
       const all = await app.inject({ method: 'GET', url: '/api/pages' })
       expect(all.statusCode).toBe(200)
-      expect(all.json().pages.map((p: { slug: string }) => p.slug)).toEqual(['two', 'one'])
+      expect(all.json().pages.map((p: { slug: string }) => p.slug)).toEqual(['one', 'three', 'two'])
 
       const hit = await app.inject({ method: 'GET', url: '/api/pages?q=Gamma' })
-      expect(hit.json().pages.map((p: { slug: string }) => p.slug)).toEqual(['two'])
+      expect(hit.json().pages).toMatchObject([
+        { slug: 'three', snippet: 'x' },
+        { slug: 'two', snippet: 'gamma text' },
+      ])
+    })
+
+    it('answers 400, never 500, for a malformed list query (#22)', async () => {
+      for (const url of [
+        '/api/pages?limit=-1',
+        '/api/pages?limit=1.5',
+        '/api/pages?limit=501',
+        '/api/pages?limit=abc',
+        '/api/pages?q=a&q=b',
+        `/api/pages?q=${'x'.repeat(201)}`,
+      ]) {
+        const res = await app.inject({ method: 'GET', url })
+        expect(res.statusCode, url).toBe(400)
+        expect(res.json().error, url).toEqual(expect.any(String))
+      }
+      expect((await app.inject({ method: 'GET', url: '/api/pages?limit=500' })).statusCode).toBe(
+        200,
+      )
     })
 
     it('scope=name searches names only (not bodies); unknown scopes are 400', async () => {

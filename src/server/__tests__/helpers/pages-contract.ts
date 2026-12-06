@@ -3,7 +3,8 @@
 // the in-memory repository used by route tests cannot drift from production.
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import type { PagesRepository } from '../../db/repository'
+import type { PagesRepository, SearchHit } from '../../db/repository'
+import { SNIPPET_END, SNIPPET_START } from '../../db/repository'
 import { contentHash } from '../../pages/content-hash'
 import { moveInput } from './move-contract'
 import { pageLinks } from '../../pages/page-links'
@@ -184,6 +185,99 @@ export function describeLinkIndexContract(
       ])
       expect(await r.outgoingLinks('li/r')).toEqual([{ slug: 'li/y', exists: false }])
       expect(await r.backlinks('li/z')).toEqual([])
+    })
+  })
+}
+
+export function describeSearchContract(
+  name: string,
+  repo: () => PagesRepository,
+  reset: () => Promise<void> = async () => undefined,
+): void {
+  /** Hits among this suite's pages (pg keeps a seeded `home` page around). */
+  const ours = (hits: SearchHit[]) => hits.filter((h) => h.slug.startsWith('se/'))
+  const slugs = (hits: SearchHit[]) => ours(hits).map((h) => h.slug)
+
+  describe(`${name}: search`, () => {
+    beforeEach(async () => {
+      await reset()
+      const r = repo()
+      await r.put('se/dragons', { title: 'Dragons', content: 'fire and scales' })
+      await r.put('se/misc', { title: 'Misc', content: 'notes about dragons here' })
+      await r.put('se/gods', { title: 'Old Gods', content: 'deep waters' })
+      await r.put('se/notes', { title: 'Notes', content: 'mentions the pantheon running' })
+      await r.put('se/plural', { title: 'Plural', content: 'the gods of old' })
+    })
+
+    it('ranks a title hit above a content-only hit', async () => {
+      expect(slugs(await repo().search({ query: 'dragons', limit: 10 }))).toEqual([
+        'se/dragons',
+        'se/misc',
+      ])
+    })
+
+    it('tolerates a typo in a title word and in a content word', async () => {
+      expect(slugs(await repo().search({ query: 'old godz', limit: 10 }))).toContain('se/gods')
+      expect(slugs(await repo().search({ query: 'pantheom', limit: 10 }))).toContain('se/notes')
+    })
+
+    it('matches singular and plural forms', async () => {
+      expect(slugs(await repo().search({ query: 'god', limit: 10 }))).toContain('se/plural')
+    })
+
+    it('finds nothing for unrelated terms or LIKE metacharacters', async () => {
+      expect(slugs(await repo().search({ query: 'zzqxv', limit: 10 }))).toEqual([])
+      expect(await repo().search({ query: '%', limit: 10 })).toEqual([])
+      expect(await repo().search({ query: '_', limit: 10 })).toEqual([])
+    })
+
+    it('honors the limit', async () => {
+      expect(await repo().search({ query: 'dragons', limit: 1 })).toHaveLength(1)
+    })
+
+    it('returns a snippet with the match highlighted', async () => {
+      const misc = ours(await repo().search({ query: 'dragons', limit: 10 })).find(
+        (h) => h.slug === 'se/misc',
+      )
+      expect(misc?.snippet).toBe(`notes about ${SNIPPET_START}dragons${SNIPPET_END} here`)
+    })
+  })
+
+  describe(`${name}: list`, () => {
+    beforeEach(async () => {
+      await reset()
+      const r = repo()
+      for (const slug of ['ls/b', 'ls/a/x/deep', 'ls/a', 'ls/a-b', 'ls/a/x']) {
+        await r.put(slug, { title: slug, content: 'x' })
+      }
+    })
+
+    const list = async (opts: Parameters<PagesRepository['list']>[0]) =>
+      (await repo().list(opts)).map((p) => p.slug)
+
+    it('lists strictly below a prefix in codepoint slug order', async () => {
+      expect(await list({ prefix: 'ls', limit: 10 })).toEqual([
+        'ls/a',
+        'ls/a-b',
+        'ls/a/x',
+        'ls/a/x/deep',
+        'ls/b',
+      ])
+      expect(await list({ prefix: 'ls/a', limit: 10 })).toEqual(['ls/a/x', 'ls/a/x/deep'])
+    })
+
+    it('limits depth below the prefix', async () => {
+      expect(await list({ prefix: 'ls/a', depth: 1, limit: 10 })).toEqual(['ls/a/x'])
+      expect(await list({ prefix: 'ls', depth: 1, limit: 10 })).toEqual(['ls/a', 'ls/a-b', 'ls/b'])
+    })
+
+    it('pages with a keyset cursor', async () => {
+      expect(await list({ prefix: 'ls', limit: 2 })).toEqual(['ls/a', 'ls/a-b'])
+      expect(await list({ prefix: 'ls', after: 'ls/a-b', limit: 2 })).toEqual([
+        'ls/a/x',
+        'ls/a/x/deep',
+      ])
+      expect(await list({ prefix: 'ls', after: 'ls/b', limit: 2 })).toEqual([])
     })
   })
 }

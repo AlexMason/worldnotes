@@ -9,12 +9,14 @@
 // client would treat as "deleted underneath me" and recreate the old page.
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { z } from 'zod'
 import { requireRole, requireSameOrigin } from '../auth/session'
 import { cacheControlFor, requireLoginJson } from '../auth/login-gate'
 import type { PagesRepository } from '../db/repository'
 import type { AppSettings } from '../settings'
 import { contentTooLarge, type PageActor, type PageService } from '../pages/page-service'
 import { validateSlug } from '../../shared/slug'
+import { plainSnippet } from '../pages/snippet'
 
 /** Slugs per /api/pages-exist or /api/page-titles request. */
 const MAX_BATCH_SLUGS = 100
@@ -31,6 +33,18 @@ export interface PageApiDeps {
 function actorOf(req: FastifyRequest): PageActor {
   return { by: req.user?.sub ?? null }
 }
+
+/** `GET /api/pages` query: a repeated or oversized `q`, or a limit outside 1–500, is a 400. */
+const ListQuery = z.object({
+  q: z.string({ error: 'q must be a single string' }).max(200, 'q is too long').optional(),
+  limit: z.coerce
+    .number({ error: 'limit must be a number' })
+    .int('limit must be an integer between 1 and 500')
+    .min(1, 'limit must be an integer between 1 and 500')
+    .max(500, 'limit must be an integer between 1 and 500')
+    .optional(),
+  scope: z.literal('name', { error: "scope must be 'name'" }).optional(),
+})
 
 function apiPagePath(slug: string): string {
   return `/api/pages/${slug.split('/').map(encodeURIComponent).join('/')}`
@@ -65,26 +79,31 @@ export async function registerPageApiRoutes(
   // ── Reads (public unless the instance is login-only) ─────────────────────────
 
   app.get('/api/pages', { preHandler: [readGate] }, async (req, reply) => {
-    const query = (req.query ?? {}) as { q?: string; limit?: string; scope?: string }
-    if (query.scope !== undefined && query.scope !== 'name') {
-      return reply.code(400).send({ error: "scope must be 'name'" })
+    const parsed = ListQuery.safeParse(req.query ?? {})
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.issues[0]?.message ?? 'invalid query' })
     }
-    const limit = Math.min(Number(query.limit) || 100, 500)
-    const items = await deps.pages.list({
-      query: query.q,
-      limit,
-      scope: query.scope === 'name' ? 'name' : undefined,
-    })
+    const { q, limit = 100, scope } = parsed.data
+    const pages = !q
+      ? await deps.pages.list({ limit })
+      : scope === 'name'
+        ? await deps.pages.suggest({ query: q, limit })
+        : (await deps.pages.search({ query: q, limit })).map((hit) => ({
+            slug: hit.slug,
+            title: hit.title,
+            updatedAt: hit.updatedAt,
+            snippet: plainSnippet(hit.snippet),
+          }))
     const gated = deps.getSettings().requireLogin
     if (gated) reply.header('vary', 'Cookie')
     // `scope=name` feeds a typing aid: a just-created page must show up at once.
     reply.header(
       'cache-control',
-      query.scope === 'name'
+      scope === 'name'
         ? 'no-store'
         : cacheControlFor(gated, 'public, max-age=30, stale-while-revalidate=60'),
     )
-    return { pages: items }
+    return { pages }
   })
 
   /** The valid slugs of a `?slugs=a,b/c` batch (invalid ones are omitted —

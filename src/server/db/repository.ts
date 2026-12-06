@@ -26,6 +26,27 @@ export interface PageListItem {
   updatedAt: number
 }
 
+/** Highlight delimiters inside a search snippet; plain-text callers strip them. */
+export const SNIPPET_START = '\u0001'
+export const SNIPPET_END = '\u0002'
+
+export interface SearchHit extends PageListItem {
+  /** Relevance (higher first); comparable within one result list only. */
+  score: number
+  /** A short excerpt of the content, matches wrapped in SNIPPET_START/END. */
+  snippet: string
+}
+
+export interface ListOptions {
+  /** Only pages strictly below this slug (`lore` → `lore/…`). */
+  prefix?: string
+  /** With `prefix`: levels below it (1 = direct children). */
+  depth?: number
+  /** Keyset cursor: only slugs sorting after this one. */
+  after?: string
+  limit: number
+}
+
 export type PutResult =
   | { ok: true; record: PageRecord }
   | { ok: false; reason: 'conflict'; current: PageState }
@@ -127,11 +148,18 @@ export interface PagesRepository {
    * nothing. `version` increments only for rows whose content changed.
    */
   move(input: MoveInput): Promise<MoveResult>
+  /** Pages in slug order (codepoint order, `COLLATE "C"` in SQL). */
+  list(opts: ListOptions): Promise<PageListItem[]>
   /**
-   * All pages, newest first; optional ILIKE-free substring filter over
-   * slug/title/content — or slug/title only with `scope: 'name'`.
+   * Ranked fuzzy search: full-text (title weighted above content) plus
+   * trigram word similarity on title, slug and content. Best first.
    */
-  list(opts?: { query?: string; limit?: number; scope?: 'name' }): Promise<PageListItem[]>
+  search(opts: { query: string; limit: number }): Promise<SearchHit[]>
+  /**
+   * Pages NAMED like `query` (case-insensitive substring of slug or title),
+   * newest first — the editor's link-field suggestions.
+   */
+  suggest(opts: { query: string; limit: number }): Promise<PageListItem[]>
   /** Insert-or-update with optimistic concurrency. */
   put(slug: string, data: PageWrite): Promise<PageRecord>
   /** Update only if the page already exists AND version matches `ifMatch`. */

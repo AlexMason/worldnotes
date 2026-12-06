@@ -435,6 +435,17 @@ describe('SSR pages', () => {
     expect(landing.body).toContain('wn-search-form')
   })
 
+  it('search shows escaped snippets with the match marked; a malformed escape is a 400', async () => {
+    await repo.put('fruit', { title: 'Fruit', content: 'a <b>ripe</b> pineapple tale' })
+    const res = await app.inject({ method: 'GET', url: '/search/pineapple' })
+    expect(res.body).toContain(
+      '<p class="wn-search-snippet">a &lt;b&gt;ripe&lt;/b&gt; <mark>pineapple</mark> tale</p>',
+    )
+
+    const bad = await app.inject({ method: 'GET', url: '/search/%E0%A4%A' })
+    expect(bad.statusCode).toBe(400)
+  })
+
   it('reserved prefixes under the catch-all return JSON 404', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/unknown' })
     expect(res.statusCode).toBe(404)

@@ -14,7 +14,11 @@ import { backfillTitles, TITLE_BACKFILL_NAME } from '../db/title-backfill'
 import { backfillLinks, LINK_BACKFILL_NAME } from '../db/link-backfill'
 import { migrateWithRetry } from './helpers/migrate'
 import { describeMoveContract, moveInput } from './helpers/move-contract'
-import { describeLinkIndexContract, describePagesContract } from './helpers/pages-contract'
+import {
+  describeLinkIndexContract,
+  describePagesContract,
+  describeSearchContract,
+} from './helpers/pages-contract'
 import { contentHash } from '../pages/content-hash'
 
 const url = process.env.WN_TEST_PG_URL
@@ -102,23 +106,15 @@ describe.skipIf(!url)('PagesRepository on Postgres', () => {
     ).rejects.toThrow()
   })
 
-  it('search matches slug, title, and content case-insensitively', async () => {
-    await repo.put('notes/x', { title: 'Findable Title', content: 'boring' })
-    await repo.put('other', { title: 'Other', content: 'contains findable-word body' })
-    const byTitle = await repo.list({ query: 'FINDABLE' })
-    expect(byTitle.map((p) => p.slug).sort()).toEqual(['notes/x', 'other'])
-    const pct = await repo.list({ query: '100%' })
-    expect(pct).toEqual([])
-  })
-
-  it("scope 'name' matches slug/title only and still honors limit and escaping", async () => {
+  it('suggest matches slug/title only and still honors limit and escaping', async () => {
     await repo.put('lore/old-gods', { title: 'The Old Gods', content: 'plain' })
     await repo.put('diary', { title: 'Diary', content: 'about the old gods' })
     await repo.put('pct', { title: '100% sure', content: 'x' })
-    const named = await repo.list({ query: 'old gods', scope: 'name' })
+    const named = await repo.suggest({ query: 'old gods', limit: 10 })
     expect(named.map((p) => p.slug)).toEqual(['lore/old-gods'])
-    expect((await repo.list({ query: 'o', scope: 'name', limit: 1 })).length).toBe(1)
-    expect((await repo.list({ query: '100%', scope: 'name' })).map((p) => p.slug)).toEqual(['pct'])
+    expect((await repo.suggest({ query: 'o', limit: 1 })).length).toBe(1)
+    expect((await repo.suggest({ query: '100%', limit: 10 })).map((p) => p.slug)).toEqual(['pct'])
+    expect(await repo.suggest({ query: '1_0', limit: 10 })).toEqual([])
   })
 
   it('delete removes rows', async () => {
@@ -236,6 +232,14 @@ describe.skipIf(!url)('PagesRepository.move on Postgres', () => {
   )
 
   describeLinkIndexContract(
+    'pg PagesRepository',
+    () => repo,
+    async () => {
+      await pool.query('DELETE FROM pages WHERE slug <> $1', ['home'])
+    },
+  )
+
+  describeSearchContract(
     'pg PagesRepository',
     () => repo,
     async () => {
