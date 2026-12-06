@@ -33,12 +33,12 @@ a viewer's write is a 403.
 
 | Verb                         | Path   | Auth                                                                                                                                                                                     | Notes                                                       |
 | ---------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `GET /api/pages[?q=&limit=&scope=]` | —      | no¹                                                                                                                                                                                      | list/search (ILIKE over slug, title **and body**), newest first, default limit 100. `scope=name` restricts the search to slug/title (the editor's link-field suggestions use it so body matches can't crowd out pages named like the query) and answers `Cache-Control: no-store`; any other `scope` value is 400 |
+| `GET /api/pages[?q=&limit=&scope=]` | —      | no¹                                                                                                                                                                                      | without `q`: every page in **slug order**; with `q`: **ranked fuzzy search** (see Search below) — each hit carries a plain-text `snippet`. Default limit 100, max 500. `scope=name` instead matches `q` as a case-insensitive substring of slug or title, newest first (the editor's link-field suggestions use it so body matches can't crowd out pages named like the query) and answers `Cache-Control: no-store`. A repeated or over-200-character `q`, a `limit` that is not an integer 1–500, or any other `scope` is a **400** |
 | `GET /api/pages/{slug}`      | —      | no¹                                                                                                                                                                                      | `{slug,title,content,version,updatedAt,updatedBy}` + `ETag` (the version) and `Cache-Control: public, no-cache` (`private` while gated) — always revalidated, and always answered with the full body: there is no 304, because versions restart at 1 when a page is deleted and recreated; a **former slug** (alias) answers `301` → `/api/pages/{current}` |
 | `GET /api/page-events?slug={slug}` | — | no¹ | **live page events** (Server-Sent Events, `text/event-stream`, `no-store, no-transform`). `event: page` with data `{"version":N}` on connect and after every write that touches the page; `{"version":null}` once it is deleted; `{"version":null,"movedTo":"new/slug"}` once it moved. A `: ping` comment every 25 s keeps proxies from closing the idle stream; `retry: 5000`. One stream follows one page (there is no site-wide feed). 400 on a missing/invalid slug; `503` when the server already holds 1000 streams (the page then simply does not live-update). In-process: with several server instances a stream only sees writes made through its own instance. Not under `/api/pages/*`, which would read it as a slug |
 | `GET /api/pages-exist?slugs=a,b/c` | — | no¹ | link-state lookup → `{exists:{"a":true,"b/c":false}}`. ≤100 comma-separated slugs (400 above); invalid/reserved slugs are omitted (unknown); former slugs (aliases) count as existing; `Cache-Control` like the list. Not under `/api/pages/*`, which would read it as a slug |
 | `GET /api/page-titles?slugs=a,b/c` | — | no¹ | breadcrumb-label lookup → `{titles:{"a":"Stored Title"}}` — only slugs of existing pages appear (aliases and missing pages are omitted). Same cap, validation, `Cache-Control` and placement rule as `/api/pages-exist` |
-| `POST /api/pages`            | editor | body `{slug, content}` — **content required and non-blank** (400 otherwise); the stored title is derived (see Titles below); 409 on exists; 409 `{movedTo}` on a former slug |
+| `POST /api/pages`            | editor | body `{slug, content}` — **content required and non-blank** (400 otherwise); the stored title is derived (see Titles below); 409 on exists; 409 `{movedTo}` on a former slug. The response (and `PUT`'s) is the stored page, including its `contentHash` |
 | `PUT /api/pages/{slug}`      | editor | body `{content}` **requires `If-Match: "<version>"`**; the title is re-derived from the new content; 409 `{current:{version}}` on stale, 428 without header, 404 unknown, 409 `{movedTo}` on a former slug, 403 viewer. **Blank content DELETES the page** → 204 |
 | `DELETE /api/pages/{slug}`   | editor | 204 / 404 / 409 `{movedTo}` on a former slug / 403 viewer                                                                                                                                |
 | `POST /api/page-moves`       | editor | body `{from, to}` — move a page **and its subtree** (see Page moves below) → `200 {moved:[{from,to}], rewritten:[slug], settings:[field]}`                                               |
@@ -48,10 +48,11 @@ a viewer's write is a 403.
 Slugs: lowercase, hyphen-separated segments joined by `/`
 (`blog/post-name`), max 255 chars, reserved first segments
 (`api, oidc, edit, search, assets, static, healthz, favicon.ico, icons, media,
-all, admin`) rejected at the
+all, admin, oauth, mcp`) rejected at the
 API _and_ by a DB `CHECK`. Titles keep case; slugs don't. (`icons`/`media`
-back the bundled icon set and the media store below; `004_media.sql` aborts
-if an existing page already uses those prefixes, so they never get silently
+back the bundled icon set and the media store below; `oauth`/`mcp` the OAuth
+and MCP servers. `004_media.sql` and `011_oauth.sql` abort if an existing
+page or former slug already uses those prefixes, so they never get silently
 shadowed.)
 
 Titles: a page's title is the text of its **first H1** (`# …`, outside code
@@ -59,6 +60,27 @@ fences), else its humanized last slug segment (`lore/old-gods` → `Old Gods`).
 It is derived on every write (create, save, move) and stored; request bodies
 carry no title (a `title` field is ignored). The same rule names the page in
 tab titles and breadcrumbs.
+
+### Search
+
+`GET /api/pages?q=`, the reader's `/search/{terms}`, the token API's
+`GET /api/v1/search` and the MCP `search_pages` tool share one ranking
+(`PagesRepository.search`):
+
+- **Full-text** match over a stored, weighted `tsvector` (English stemming;
+  title weight A, content weight B) — `god` finds `gods`.
+- **Typo tolerance** through `pg_trgm` word similarity (threshold 0.6) on the
+  title, the slug and the content — `old godz` finds "Old Gods".
+- Score: `ts_rank_cd + 2·similarity(title) + similarity(slug) +
+  0.5·similarity(content)`, best first (newest first on ties), so a title hit
+  outranks a body-only hit.
+- Each hit carries a snippet (`ts_headline`, about 24 words around the
+  match). JSON callers get plain text; `/search` shows it escaped with the
+  matches in `<mark>`.
+
+Search is case-insensitive; `%` and `_` have no special meaning. Migration
+`010_search.sql` installs `pg_trgm` (a trusted extension: any role with
+`CREATE` on the database may install it) and the GIN indexes.
 
 ### Conflict semantics (autosave)
 
@@ -149,6 +171,137 @@ move still answers 200.
 | 409 | `{error, slug}` | a target slug is taken by another page |
 | 409 | `{error:"page moved", movedTo}` | `from` is a former slug |
 | 409 | `{error}` | another move is in progress |
+
+## Programmatic access: OAuth 2, token API and MCP
+
+With `PUBLIC_URL` set (e.g. `https://notes.example`), WorldNotes is its own
+**OAuth 2 authorization server** (issuer = `PUBLIC_URL`) protecting two
+resources with the same page operations:
+
+| Resource | URI | Grant types |
+| --- | --- | --- |
+| Token API | `{PUBLIC_URL}/api/v1` | client credentials only |
+| MCP server | `{PUBLIC_URL}/mcp` | authorization code + PKCE (a user signs in), client credentials |
+
+Without `PUBLIC_URL` none of the routes below exist (404).
+
+### Clients, scopes, roles
+
+- **Machine clients** (client credentials) are created by an admin in
+  `/admin` → OAuth clients, for one surface (API **or** MCP) and with a role
+  (`viewer` or `editor`). The secret (`wn_cs_…`) is shown once; rotating it
+  invalidates the old secret and every token of the client at once.
+- **MCP apps** (users sign in) are either registered by an admin (exact
+  redirect URIs; `http://localhost`/`127.0.0.1`/`[::1]` redirects match on
+  any port) or identify themselves with a **Client ID Metadata Document**:
+  an `https` `client_id` URL whose JSON names the app and its redirect URIs.
+  The server fetches it (https only, public addresses only — the connection
+  is pinned to the checked address —, no redirects, 5 s, ≤ 5 KiB, cached per
+  `Cache-Control` between 5 min and 24 h; its `client_id` must equal its URL;
+  only `token_endpoint_auth_method: none`). Admins can block such an app.
+  Dynamic client registration is not supported.
+- Scopes: `pages:read`, `pages:write` (`write` implies `read`). A request is
+  allowed only if the token's scope **and** the role allow it: writes need an
+  `editor` or `admin` role. A user-delegated token acts with the user's
+  **current** role (a demotion applies to the next request); a machine
+  client acts with its own role. Client credentials grant the requested
+  scopes the client's role allows (all of them by default).
+- `updated_by` records the user's `sub`, or `client:<client id>`.
+
+### Authorization server
+
+| Verb | Path | Notes |
+| --- | --- | --- |
+| `GET /.well-known/oauth-authorization-server` | — | RFC 8414 metadata: `S256` only, `client_id_metadata_document_supported`, `authorization_response_iss_parameter_supported`, auth methods `none` / `client_secret_basic` / `client_secret_post` |
+| `GET /oauth/authorize` | session | authorization code + PKCE S256 (`plain` refused). `resource` (RFC 8707) must be the MCP URI (defaults to it). Signed-out users go through `/oidc/login` and back. A remembered consent covering the requested scopes skips the prompt; otherwise a consent page names the app, its redirect host and the scopes (and warns when the app only redirects to localhost). An unknown client or unregistered redirect URI gets an error **page**, never a redirect; every other error and the code go back to the redirect URI with `state` and `iss` |
+| `POST /oauth/authorize` | session + same-origin | the consent form (sealed, bound to the signed-in user, valid 10 min). Approving remembers the consent for that user and app |
+| `POST /oauth/token` | client auth | form body (`application/x-www-form-urlencoded`; a repeated parameter is `invalid_request`). `authorization_code` (codes are single-use, 60 s, bound to client, redirect URI, challenge and resource; a replayed code revokes every token issued from it), `refresh_token` (rotates on every use; replaying an old one revokes the whole connection), `client_credentials` (machine clients; `resource` defaults to the client's surface and must match it). Access tokens (`wn_at_…`) live 1 h; refresh tokens (`wn_rt_…`, user sign-in only) 30 days since last use. Errors are RFC 6749 JSON (`invalid_client` is 401) |
+| `POST /oauth/revoke` | client auth | RFC 7009; revoking a refresh token ends every token of that connection (the remembered consent stays). Always 200 |
+
+Tokens are opaque; the server stores SHA-256 hashes of secrets, codes and
+tokens only.
+
+### Bearer requests
+
+Both resources take `Authorization: Bearer <token>` only (cookies are
+ignored, so there is no CSRF surface). A token is valid for exactly one
+resource. Failures:
+
+- `401` with `WWW-Authenticate: Bearer scope="pages:read pages:write",
+  resource_metadata="{PUBLIC_URL}/.well-known/oauth-protected-resource/{api/v1|mcp}"`
+  (plus `error="invalid_token"` when a token was sent);
+- `403` with `error="insufficient_scope", scope="<needed>"` when the token
+  lacks the operation's scope;
+- `403 {error:"forbidden", needed, reason:"role"}` (no challenge) when the
+  role cannot write.
+
+`GET /.well-known/oauth-protected-resource/api/v1` and `…/mcp` serve the RFC
+9728 metadata. The bearer, metadata, token and revocation endpoints answer
+CORS from any origin (no credentials).
+
+### Operations
+
+Both surfaces run the same operations (`src/server/pages/operations.ts`):
+
+| Operation | Token API | MCP tool |
+| --- | --- | --- |
+| List pages (slug order; `prefix` = pages strictly below a slug, `depth` levels, `limit` 1–500 default 100, `cursor` = previous `nextCursor`) | `GET /api/v1/pages?prefix=&depth=&cursor=&limit=` → `{pages, nextCursor}` | `list_pages` |
+| Search (`query` 1–200 chars, `limit` 1–50 default 20) | `GET /api/v1/search?q=&limit=` → `{results:[{slug,title,updatedAt,score,snippet}]}` | `search_pages` |
+| Read | `GET /api/v1/pages/{slug}` → page | `get_page` |
+| Links | `GET /api/v1/links/{slug}` → `{slug, outgoing:[{slug,exists}], backlinks:[{slug,title}]}` | `get_page_links` |
+| Create | `POST /api/v1/pages {slug, content}` → 201 page | `create_page` |
+| Replace content | `PUT /api/v1/pages/{slug} {content}` + `If-Match` | `update_page` (`baseHash`) |
+| Partial edit | `PATCH /api/v1/pages/{slug}` body `{op:"append", text}` or `{op:"replace", find, replace}` + `If-Match` | `edit_page` (`baseHash`, `edit`) |
+| Delete | `DELETE /api/v1/pages/{slug}` + `If-Match` → 204 | `delete_page` (`baseHash`) → `{deleted}` |
+| Move (subtree, links rewritten, old slugs redirect — as `POST /api/page-moves`) | `POST /api/v1/moves {from, to}` → `{moved, rewritten, settings}` | `move_page` |
+
+A page is `{slug, title, content, hash, version, updatedAt, updatedBy,
+redirectedFrom?}`. **`hash` is the SHA-256 (hex) of the content** and the
+page's `ETag`. Replacing, editing and deleting **require** the hash the
+caller based its change on (`If-Match: "<hash>"`, or `baseHash` in MCP);
+if the page changed since, nothing is written and the answer is `conflict`
+with the current `{hash, version, updatedAt}` (and its `ETag`). Reading a
+former slug answers the page it moved to with `redirectedFrom`; writing to
+one answers `moved {movedTo}`. Blank content is refused on create, update
+and edit — deleting is always explicit. `append` adds the text on a new
+line; `replace` needs `find` to occur exactly once (overlapping matches
+count). Every write invalidates caches and live-updates open pages like an
+editor save; open editors of the page get their normal conflict prompt.
+
+Errors are `{error: <code>, …}` on both surfaces (MCP: a tool result with
+`isError: true` and the same object as `structuredContent`):
+
+| Code | HTTP | Extra fields |
+| --- | --- | --- |
+| `invalid` | 400 | `message` |
+| `forbidden` | 403 | `needed`, `reason` (`scope` \| `role`) |
+| `not_found` | 404 | |
+| `conflict` | 409 | `current: {hash, version, updatedAt}` |
+| `moved` | 409 | `movedTo` |
+| `exists` | 409 | |
+| `taken` | 409 | `slug` (a move target is in use) |
+| `busy` | 409 | another move is running — retry |
+| `too_large` | 413 | content over 1 000 000 bytes |
+| `edit_not_applicable` | 422 | `reason` (`not_found` \| `ambiguous`), `count` |
+| `precondition_required` | 428 | the hash is missing |
+
+All token API responses are `Cache-Control: no-store`. The MCP server speaks
+protocol revision 2026-07-28 statelessly (one server per request) and
+serves 2025-era clients through the SDK's stateless fallback; it advertises
+the `io.modelcontextprotocol/oauth-client-credentials` extension.
+
+### Administration
+
+Admin only, strict same-origin (`Origin` required), `no-store`; ids travel
+in the body. `/admin` drives them.
+
+| Verb | Path | Notes |
+| --- | --- | --- |
+| `POST /api/oauth-clients` | admin | `{type:"machine", name, surface:"api"\|"mcp", role:"viewer"\|"editor"}` or `{type:"app", name, redirectUris:[…]}` (1–10; https, or http on a loopback host) → `201 {client, secret?}` |
+| `POST /api/oauth-clients/rotate` | admin | `{id}` → `{secret}`; machine clients only (400 otherwise) |
+| `POST /api/oauth-clients/delete` | admin | `{id}` → 204; its connections and tokens end |
+| `POST /api/oauth-clients/block` | admin | `{id, blocked}` → `{client}`; blocking ends its connections and tokens, and a blocked app cannot connect again |
+| `POST /api/oauth-grants/revoke` | admin | `{id}` (a connection) → 204; the app must be approved again |
 
 ## Users
 
@@ -426,8 +579,10 @@ already cached publicly-cached stay readable at the cache until they expire
   A **former slug** of a moved page answers `301` to its current address for
   every role (`max-age=60`; the editor never seeds a page over an alias).
 - `GET /` — the configured home page, else the page index; `GET /all` — the
-  page index (+ search box).
-- `GET /search/{terms}` — results (no query strings anywhere on public routes).
+  page index (+ search box). The index lists pages in slug order.
+- `GET /search/{terms}` — ranked results with highlighted snippets (see
+  Search; no query strings anywhere on public routes). Malformed percent
+  escapes in `{terms}` answer 400.
 - `GET /admin` — admin settings form (**admin role only**; authenticated
   non-admins get the `403` HTML document, anonymous get `401` JSON — the
   page is a known operator route, not a public surface).
@@ -524,6 +679,8 @@ OIDC_CLIENT_ID OIDC_CLIENT_SECRET OIDC_REDIRECT_URL
 OIDC_CLOCK_TOLERANCE_SECONDS SESSION_SECRETS SESSION_MAX_AGE_SECONDS
 CACHE_MAX_ENTRIES CACHE_TTL_SECONDS AUTOSAVE_DEBOUNCE_MS MEDIA_MAX_BYTES
 PHOTO_MAX_BYTES
-AUTH_DISABLED DEFAULT_ROLE BOOTSTRAP_ADMIN_SUBS`. `DEFAULT_ROLE` and
+AUTH_DISABLED DEFAULT_ROLE BOOTSTRAP_ADMIN_SUBS PUBLIC_URL`. `DEFAULT_ROLE` and
 `BOOTSTRAP_ADMIN_SUBS` shape account provisioning (see Roles); the
-`requireLogin` toggle is NOT env — it is an admin setting.
+`requireLogin` toggle is NOT env — it is an admin setting. `PUBLIC_URL` (an
+origin, `https:` in production, no path) turns on the OAuth server, the token
+API and the MCP server — see Programmatic access.
