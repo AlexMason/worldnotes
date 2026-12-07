@@ -299,7 +299,6 @@ export async function registerPageHtmlRoutes(
         faviconMediaId: settings.faviconMediaId,
         userName: req.user.name ?? req.user.sub,
         authDisabled: config.authDisabled,
-        userRole: req.user.role,
         page: page ? { content: page.content, version: page.version } : null,
         linkExists,
         title: page?.title ?? slugDisplayName(slug),

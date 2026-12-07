@@ -1,5 +1,5 @@
 // ─── Edit-surface chrome ─────────────────────────────────────────────────────
-// Header actions (site nav links / Search / All pages / Admin / sign-out) and
+// Header actions (site nav links / Search / All pages / sign-out) and
 // the browser back/forward bridge, wired by main.ts around the editor.
 
 import { slugFromPath } from '../shared/url-helpers'
@@ -58,14 +58,6 @@ export function mountHeaderActions(
       onMovePage()
     })
     actions.appendChild(move)
-  }
-  // Role-gated chrome: the Admin link is for admins only (absent role in
-  // a fallback/legacy config = least privilege — no link).
-  if (cfg.userRole === 'admin') {
-    const admin = document.createElement('a')
-    admin.href = '/admin'
-    admin.textContent = 'Admin settings'
-    actions.appendChild(admin)
   }
   if (cfg.authDisabled) {
     const name = document.createElement('span')

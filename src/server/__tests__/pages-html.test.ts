@@ -714,18 +714,21 @@ describe('SSR chrome: nav page, hamburger, breadcrumb collapse', () => {
     expect(res.body).toContain('.wn-nav:has(.wn-menu:not([open])) .wn-view-actions')
   })
 
-  it('authenticated chrome keeps Admin/Sign-out and never links /oidc/login', async () => {
+  it('authenticated chrome shows Sign-out, no Admin link, and never links /oidc/login', async () => {
     // Authed visitors on /{slug} get the editor shell — server-rendered
-    // chrome is asserted through /admin, which renders the same layout.
+    // chrome is asserted through /all, which renders the same layout. The
+    // session is an admin's, so the missing link is not role gating.
     const res = await app.inject({
       method: 'GET',
-      url: '/admin',
+      url: '/all',
       headers: { cookie: auth },
     })
     expect(res.statusCode).toBe(200)
     expect(res.body).toContain('/oidc/logout')
     expect(res.body).toContain('Sign out (')
     expect(res.body).not.toContain('/oidc/login')
+    expect(res.body).not.toContain('href="/admin"')
+    expect(res.body).not.toContain('Admin settings')
   })
 
   it('collapses deep breadcrumb trails under an accessible ellipsis', async () => {
@@ -825,31 +828,18 @@ describe('SSR roles & login-only gate', () => {
     await app.close()
   })
 
-  it('editor and admin still receive the shell; only admin gets the Admin link', async () => {
+  it('editor and admin both receive the shell, neither with an Admin link', async () => {
     const { config, app } = await make()
-    const editor = await app.inject({
-      method: 'GET',
-      url: '/page',
-      headers: { cookie: cookieFor(config, 'writer') },
-    })
-    expect(editor.body).toContain('id="wn-app"')
-    const cfg = JSON.parse(
-      JSON.parse(/id="wn-config"[^>]*>(.*?)<\/script>/s.exec(editor.body)![1]! as string),
-    )
-    // The client renders the Admin link from this field (=== 'admin') —
-    // a non-admin shell must carry a non-admin role.
-    expect(cfg.userRole).toBe('editor')
-
-    const admin = await app.inject({
-      method: 'GET',
-      url: '/page',
-      headers: { cookie: cookieFor(config, 'boss') },
-    })
-    expect(admin.body).toContain('id="wn-app"')
-    expect(
-      JSON.parse(JSON.parse(/id="wn-config"[^>]*>(.*?)<\/script>/s.exec(admin.body)![1]! as string))
-        .userRole,
-    ).toBe('admin')
+    for (const sub of ['writer', 'boss']) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/page',
+        headers: { cookie: cookieFor(config, sub) },
+      })
+      expect(res.body).toContain('id="wn-app"')
+      expect(res.body).not.toContain('Admin settings')
+      expect(res.body).not.toContain('"/admin"')
+    }
     await app.close()
   })
 

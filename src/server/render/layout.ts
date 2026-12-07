@@ -294,11 +294,8 @@ export function renderLayout(opts: LayoutOptions): string {
     actions.push('<a href="/all">All pages</a>')
   }
   if (opts.user) {
-    // Admin chrome is role-gated; the identity/sign-out shows for everyone
-    // with a session (viewers included — they read, they don't manage).
-    if (opts.user.role === 'admin') {
-      actions.push('<a href="/admin">Admin settings</a>')
-    }
+    // The identity/sign-out shows for everyone with a session. No Admin
+    // link: admins reach the settings at /admin directly.
     actions.push(
       opts.authDisabled
         ? `<span title="dev mode">${escapeHtml(opts.user.name ?? opts.user.sub)}</span>`
