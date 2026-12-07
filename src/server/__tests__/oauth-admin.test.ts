@@ -206,7 +206,7 @@ describe('OAuth administration', () => {
     expect(await oauth.listClients()).toEqual([])
   })
 
-  it('lists clients and connections on /admin, escaping remote names', async () => {
+  it('lists clients and connections on /admin/integrations, escaping remote names', async () => {
     await oauth.upsertCimdClient({
       id: 'https://evil.example/c.json',
       name: '<img src=x onerror=alert(1)>',
@@ -219,7 +219,11 @@ describe('OAuth administration', () => {
       userSub: 'editor-1',
     })
     await grantToken(oauth, PUBLIC, { surface: 'api', clientId: 'wnc_m' })
-    const res = await app.inject({ method: 'GET', url: '/admin', headers: { cookie: admin } })
+    const res = await app.inject({
+      method: 'GET',
+      url: '/admin/integrations',
+      headers: { cookie: admin },
+    })
     expect(res.statusCode).toBe(200)
     expect(res.body).toContain('<h2>OAuth clients</h2>')
     expect(res.body).toContain('<h2>MCP connections</h2>')
@@ -237,7 +241,11 @@ describe('OAuth administration', () => {
       users: usersFixture({ users: { 'admin-1': 'admin' } }),
       relyingParty: null,
     })
-    const res = await off.inject({ method: 'GET', url: '/admin', headers: { cookie: admin } })
+    const res = await off.inject({
+      method: 'GET',
+      url: '/admin/integrations',
+      headers: { cookie: admin },
+    })
     expect(res.body).toContain('Set <code>PUBLIC_URL</code>')
     expect(
       (

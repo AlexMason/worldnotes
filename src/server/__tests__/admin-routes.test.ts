@@ -9,6 +9,7 @@ import { createMemorySettingsRepository } from '../db/settings-memory'
 import { createMemoryMediaRepository } from '../db/media-memory'
 import { seal } from '../auth/session'
 import { pngBytes } from './helpers/media-fixtures'
+import { ADMIN_TABS } from '../render/admin-page'
 
 const baseEnv = {
   NODE_ENV: 'test',
@@ -166,19 +167,29 @@ describe('admin settings', () => {
       footerHtml: '\n<p>foot</p>',
     })
 
-    const res = await app.inject({ method: 'GET', url: '/admin', headers: { cookie: auth } })
-    expect(res.body).toContain('name="siteName"')
-    expect(res.body).toContain('value="My Wiki"')
+    const general = await app.inject({ method: 'GET', url: '/admin', headers: { cookie: auth } })
+    expect(general.body).toContain('name="siteName"')
+    expect(general.body).toContain('value="My Wiki"')
+    // the site name still decorates the admin chrome
+    expect(general.body).toContain('<title>Admin settings — My Wiki</title>')
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/admin/appearance',
+      headers: { cookie: auth },
+    })
     // textarea values are escaped; the leading synthetic newline guards the
     // parser's newline-strip so the stored leading \n survives the round trip
     expect(res.body).toContain(
       'name="headerHtml" rows="4">\n&lt;p&gt; welcome &lt;b&gt;in&lt;/b&gt;&lt;/p&gt;</textarea>',
     )
     expect(res.body).toContain('name="footerHtml" rows="4">\n\n&lt;p&gt;foot&lt;/p&gt;</textarea>')
-    // D1: bands are deliberately NOT rendered on /admin itself…
-    expect(res.body).not.toContain('<div class="wn-site-header">')
-    // …but the site name still decorates the admin chrome
-    expect(res.body).toContain('<title>Admin settings — My Wiki</title>')
+    // D1: bands are deliberately NOT rendered on any admin tab
+    for (const tab of ADMIN_TABS) {
+      const page = await app.inject({ method: 'GET', url: tab.path, headers: { cookie: auth } })
+      expect(page.body).not.toContain('<div class="wn-site-header">')
+      expect(page.body).not.toContain('<p> welcome <b>in</b></p>')
+    }
   })
 
   it('rejects oversized and non-string branding values with 400', async () => {
@@ -329,7 +340,11 @@ describe('admin settings', () => {
         headers: { cookie: auth, 'content-type': 'application/json' },
         payload: { faviconMediaId: id },
       })
-      const res = await app.inject({ method: 'GET', url: '/admin', headers: { cookie: auth } })
+      const res = await app.inject({
+        method: 'GET',
+        url: '/admin/appearance',
+        headers: { cookie: auth },
+      })
       expect(res.body).toContain('Custom icon in use')
       expect(res.body).toContain(`src="/media/${id}"`)
       expect(res.body).toContain('id="wn-icon-upload"')
@@ -348,7 +363,11 @@ describe('admin settings', () => {
       // Simulate a partial restore / manual DB surgery: the setting survives,
       // the row doesn't. The admin page must name the state, not 500.
       await mediaRepo.delete(id)
-      const res = await app.inject({ method: 'GET', url: '/admin', headers: { cookie: auth } })
+      const res = await app.inject({
+        method: 'GET',
+        url: '/admin/appearance',
+        headers: { cookie: auth },
+      })
       expect(res.statusCode).toBe(200)
       expect(res.body).toContain('which is missing')
     })
@@ -373,6 +392,66 @@ describe('admin page roles & users section', () => {
     return { config, app }
   }
 
+  it('serves each tab with only its own cards and marks it current', async () => {
+    const { config, app } = await make({ boss: 'admin' })
+    const cookie = cookieFor(config, 'boss')
+    // Without PUBLIC_URL the Integrations tab shows its off-notice card,
+    // which keeps the clients card id.
+    const marker = {
+      general: 'name="siteName"',
+      appearance: 'id="wn-card-themes"',
+      access: 'name="requireLogin"',
+      users: 'id="wn-card-users"',
+      integrations: 'id="wn-oauth-clients"',
+    }
+    for (const tab of ADMIN_TABS) {
+      const res = await app.inject({ method: 'GET', url: tab.path, headers: { cookie } })
+      expect(res.statusCode).toBe(200)
+      expect(res.body).toContain(`<a href="${tab.path}" aria-current="page">${tab.label}</a>`)
+      expect(res.body.match(/<nav class="wn-admin-tabs"[^]*?<\/nav>/)![0]).toMatch(
+        /^(?:(?!aria-current)[^])*aria-current(?:(?!aria-current)[^])*$/,
+      )
+      for (const other of ADMIN_TABS) {
+        if (other.id === tab.id) expect(res.body).toContain(marker[other.id])
+        else expect(res.body).not.toContain(marker[other.id])
+      }
+    }
+    await app.close()
+  })
+
+  it('titles and breadcrumbs name the tab, except General', async () => {
+    const { config, app } = await make({ boss: 'admin' })
+    const cookie = cookieFor(config, 'boss')
+    const general = await app.inject({ method: 'GET', url: '/admin', headers: { cookie } })
+    expect(general.body).toMatch(/<title>Admin settings — [^<]+<\/title>/)
+    const users = await app.inject({ method: 'GET', url: '/admin/users', headers: { cookie } })
+    expect(users.body).toMatch(/<title>Users — Admin settings — [^<]+<\/title>/)
+    const crumbs = users.body.match(/<nav class="wn-crumbs"[^]*?<\/nav>/)![0]
+    expect(crumbs).toContain('href="/admin">Admin settings</a>')
+    expect(crumbs).toContain('>Users</span>')
+    await app.close()
+  })
+
+  it('answers 404 for unknown tabs and /admin/general, after the admin guard', async () => {
+    const { config, app } = await make({ boss: 'admin', peeker: 'viewer' })
+    const admin = cookieFor(config, 'boss')
+    for (const url of ['/admin/nope', '/admin/general']) {
+      expect((await app.inject({ method: 'GET', url, headers: { cookie: admin } })).statusCode).toBe(
+        404,
+      )
+    }
+    expect((await app.inject({ method: 'GET', url: '/admin/users' })).statusCode).toBe(401)
+    const viewer = await app.inject({
+      method: 'GET',
+      url: '/admin/users',
+      headers: { cookie: cookieFor(config, 'peeker') },
+    })
+    expect(viewer.statusCode).toBe(403)
+    expect(viewer.headers['content-type']).toContain('text/html')
+    expect(viewer.body).not.toContain('id="wn-card-users"')
+    await app.close()
+  })
+
   it('names a dangling status-page designation on the form', async () => {
     const config = loadConfig(baseEnv)
     const app = await buildApp({
@@ -390,7 +469,7 @@ describe('admin page roles & users section', () => {
     // its note disappears.
     const first = await app.inject({
       method: 'GET',
-      url: '/admin',
+      url: '/admin/access',
       headers: { cookie: cookieFor(config, 'boss') },
     })
     expect(first.body).toContain('404 page \u201cgone\u201d does not exist yet')
@@ -410,7 +489,7 @@ describe('admin page roles & users section', () => {
     })
     const again = await second.inject({
       method: 'GET',
-      url: '/admin',
+      url: '/admin/access',
       headers: { cookie: cookieFor(config, 'boss') },
     })
     expect(again.body).not.toContain('\u201cgone\u201d does not exist yet')
@@ -455,11 +534,11 @@ describe('admin page roles & users section', () => {
     await app.close()
   })
 
-  it('renders the Access fieldset with login-only and status-page controls', async () => {
+  it('renders the Access tab with login-only and status-page controls', async () => {
     const { config, app } = await make({ boss: 'admin' })
     const res = await app.inject({
       method: 'GET',
-      url: '/admin',
+      url: '/admin/access',
       headers: { cookie: cookieFor(config, 'boss') },
     })
     expect(res.body).toContain('name="requireLogin"')
@@ -487,7 +566,7 @@ describe('admin page roles & users section', () => {
     })
     const res = await app.inject({
       method: 'GET',
-      url: '/admin',
+      url: '/admin/users',
       headers: { cookie: cookieFor(config, 'boss') },
     })
     expect(res.statusCode).toBe(200)

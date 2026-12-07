@@ -99,7 +99,7 @@ export async function registerAuthRoutes(app: FastifyInstance, deps: AuthRouteDe
       if (outcome.grantedAdmin) {
         req.log.warn(
           `provisioned admin sub=${user.sub} (reason: ${outcome.reason}) — ` +
-            'verify this grant was intended; demote or reassign via /admin',
+            'verify this grant was intended; demote or reassign via /admin/users',
         )
       }
     }

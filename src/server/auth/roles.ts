@@ -33,7 +33,7 @@ export async function registerRoleResolver(
     if (outcome.grantedAdmin) {
       req.log.warn(
         `provisioned admin sub=${claims.sub} (reason: ${outcome.reason}) — ` +
-          'verify this grant was intended; demote or reassign via /admin',
+          'verify this grant was intended; demote or reassign via /admin/users',
       )
     }
   })

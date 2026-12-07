@@ -13,6 +13,7 @@ import { createMemoryThemesRepository } from '../db/themes-memory'
 import { seal } from '../auth/session'
 import { THEME_CSS_MAX } from '../themes'
 import { usersFixture } from './helpers/users-fixture'
+import { ADMIN_TABS } from '../render/admin-page'
 
 const baseEnv = {
   NODE_ENV: 'test',
@@ -294,12 +295,19 @@ describe('themes', () => {
       expect(config.themeCss).toBe('a{content:"</script>"}')
     })
 
-    it('never applies the theme to /admin (anti-lockout)', async () => {
+    it('never applies the theme to any admin tab (anti-lockout)', async () => {
       const theme = await createTheme({ name: 'Broken', css: 'body{display:none}' })
       await activate(theme.id)
-      const res = await app.inject({ method: 'GET', url: '/admin', headers: { cookie: admin } })
-      expect(res.statusCode).toBe(200)
-      expect(res.body).not.toContain('worldnotes-theme')
+      for (const tab of ADMIN_TABS) {
+        const page = await app.inject({ method: 'GET', url: tab.path, headers: { cookie: admin } })
+        expect(page.statusCode).toBe(200)
+        expect(page.body).not.toContain('worldnotes-theme')
+      }
+      const res = await app.inject({
+        method: 'GET',
+        url: '/admin/appearance',
+        headers: { cookie: admin },
+      })
       // The CSS appears only as editable text inside the gallery textarea.
       expect(res.body).toContain('spellcheck="false">\nbody{display:none}</textarea>')
       // The gallery itself is on the page and names the active theme.
@@ -322,19 +330,23 @@ describe('themes', () => {
       expect(res.body).not.toContain('worldnotes-theme')
       const adminPage = await dangling.inject({
         method: 'GET',
-        url: '/admin',
+        url: '/admin/appearance',
         headers: { cookie: admin },
       })
       expect(adminPage.body).toContain('no longer exists')
     })
 
-    it('escapes gallery fields on /admin', async () => {
+    it('escapes gallery fields on /admin/appearance', async () => {
       await createTheme({
         name: '<img src=x onerror=alert(1)>',
         description: '"><script>alert(2)</script>',
         css: '</textarea><script>alert(3)</script>',
       })
-      const res = await app.inject({ method: 'GET', url: '/admin', headers: { cookie: admin } })
+      const res = await app.inject({
+        method: 'GET',
+        url: '/admin/appearance',
+        headers: { cookie: admin },
+      })
       expect(res.body).not.toContain('<img src=x')
       expect(res.body).not.toContain('<script>alert(')
     })
