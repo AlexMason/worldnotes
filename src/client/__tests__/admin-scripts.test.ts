@@ -138,7 +138,7 @@ describe('unsaved-changes guard', () => {
     expect(leaveIsGuarded()).toBe(false)
   })
 
-  it("saving one card keeps another card's unsaved edits guarded", async () => {
+  it("saving one card keeps another card's unsaved edits guarded, and confirms the save", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 200 }))
     edit(form('site').querySelector('[name=siteName]')!)
     form('features')
@@ -147,6 +147,8 @@ describe('unsaved-changes guard', () => {
     submit('site')
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
     expect(leaveIsGuarded()).toBe(true)
+    // The leave prompt may cancel the reload: the card still says it saved.
+    expect(status('site').textContent).toBe('Saved.')
   })
 
   it('a failed save keeps the card guarded', async () => {

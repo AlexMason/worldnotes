@@ -55,7 +55,9 @@ export const SETTINGS_SCRIPT = `
         show('Save failed — network error.');
         return;
       }
-      if (res.ok) { window.wnAdmin.clean(form); window.location.reload(); return; }
+      // Feedback first: a leave prompt (another card is dirty) may cancel
+      // the reload, and the save did go through.
+      if (res.ok) { show('Saved.'); window.wnAdmin.clean(form); window.location.reload(); return; }
       var detail = '';
       try { detail = (await res.json()).error || ''; } catch (err) { /* ignore */ }
       show(detail ? 'Save failed — ' + detail : 'Save failed — check the values and try again.');
@@ -80,7 +82,7 @@ export const ICON_SCRIPT = `
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    if (res.ok) { window.wnAdmin.clean(fileInput); window.location.reload(); return; }
+    if (res.ok) { show('Saved.'); window.wnAdmin.clean(fileInput); window.location.reload(); return; }
     var detail = '';
     try { detail = (await res.json()).error || ''; } catch (err) { /* ignore */ }
     show('Save failed — ' + (detail || 'check the image and try again.'));
@@ -259,7 +261,7 @@ export const THEMES_SCRIPT = `
       var r;
       try { r = await call(method, url, body); }
       catch (err) { show('Request failed — network error.'); return; }
-      if (r.ok) { if (saves) window.wnAdmin.clean(msg); window.location.reload(); return; }
+      if (r.ok) { show('Done.'); if (saves) window.wnAdmin.clean(msg); window.location.reload(); return; }
       show('Failed — ' + (r.detail || r.status));
     }
     return run;
