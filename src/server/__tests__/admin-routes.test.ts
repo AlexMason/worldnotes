@@ -430,7 +430,7 @@ describe('admin page roles & users section', () => {
     expect(res.headers['content-type']).toContain('text/html')
     expect(res.headers['cache-control']).toBe('no-store')
     expect(res.body).toContain('Forbidden')
-    expect(res.body).not.toContain('id="wn-admin-form"') // no settings form DOM
+    expect(res.body).not.toContain('wn-admin-settings') // no settings form DOM
     await app.close()
   })
 
@@ -451,7 +451,7 @@ describe('admin page roles & users section', () => {
       headers: { cookie: cookieFor(config, 'boss') },
     })
     expect(admin.statusCode).toBe(200)
-    expect(admin.body).toContain('wn-admin-form')
+    expect(admin.body).toContain('wn-admin-settings')
     await app.close()
   })
 
