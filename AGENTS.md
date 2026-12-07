@@ -117,6 +117,7 @@ landmark:
   coverage_command: "npm run test:coverage"  # optional, e.g. "npm run coverage"
   dev_environment: "npm run dev"  # (re)build + start local services, e.g. "docker compose up -d --build"
   manual_test_url: ""           # optional, e.g. http://localhost:3000
+  default_workspace: worktree   # worktree | in-place — landmark-plan uses it without asking
 ```
 
 <!-- landmark:process:begin — managed by landmark-init; re-running it replaces everything up to the end marker. Put project instructions above the Landmark sections. -->
