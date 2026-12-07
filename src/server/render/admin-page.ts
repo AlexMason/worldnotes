@@ -49,7 +49,7 @@ export function card({ id, title, help, body }: CardOptions): string {
   return (
     `<section class="wn-admin-card" id="${id}">` +
     `<h2>${title}</h2>` +
-    (help ? `<p class="wn-admin-msg">${help}</p>` : '') +
+    (help ? `<p class="wn-admin-help">${help}</p>` : '') +
     body +
     `</section>`
   )
@@ -66,10 +66,10 @@ export function settingsCard(o: Omit<CardOptions, 'body'> & { fields: string }):
     title: o.title,
     help: o.help,
     body:
-      `<form class="wn-admin-settings wn-admin-form">` +
+      `<form class="wn-admin-settings wn-admin-fields">` +
       o.fields +
-      `<button type="submit">Save</button>` +
-      `<p class="wn-admin-msg wn-admin-status" role="status" hidden></p>` +
+      `<div class="wn-admin-actions"><button type="submit">Save</button>` +
+      `<p class="wn-admin-msg wn-admin-status" role="status" hidden></p></div>` +
       `</form>`,
   })
 }
@@ -175,8 +175,8 @@ function themesCard(themes: ThemeRow[], activeId: number | null): string {
        the site with that theme for you only.`,
     body:
       `<div class="wn-themes">` +
-      `<p class="wn-admin-msg">${status}</p>` +
-      (blocks || `<p class="wn-admin-msg">No themes yet \u2014 create one below.</p>`) +
+      `<p class="${active || activeId === null ? 'wn-admin-help' : 'wn-admin-msg'}">${status}</p>` +
+      (blocks || `<p class="wn-admin-help">No themes yet \u2014 create one below.</p>`) +
       `<div id="wn-theme-new" class="wn-theme wn-theme-new"><h3>New theme</h3>` +
       themeFields(null) +
       `<div class="wn-theme-actions"><button type="button" class="wn-theme-create">Create theme</button></div>` +
@@ -196,19 +196,19 @@ function faviconCard({ mediaId, row }: FaviconState): string {
   // operator knows to re-upload.
   const state =
     mediaId === null
-      ? '<p class="wn-admin-msg">Using the bundled default icons.</p>'
+      ? '<p class="wn-admin-help">Using the bundled default icons.</p>'
       : row
-        ? `<p class="wn-admin-msg">Custom icon in use (<img src="/media/${mediaId}" alt="current icon" width="32" height="32">, ${row.width ?? '?'}\u00d7${row.height ?? '?'} ${row.mediaType}).</p>`
+        ? `<p class="wn-admin-help">Custom icon in use (<img src="/media/${mediaId}" alt="current icon" width="32" height="32">, ${row.width ?? '?'}\u00d7${row.height ?? '?'} ${row.mediaType}).</p>`
         : `<p class="wn-admin-msg">Icon override points at media #${mediaId}, which is missing \u2014 upload a new image to recover.</p>`
   return card({
     id: 'wn-card-favicon',
     title: 'Favicon',
     help: 'The icon browsers show in tabs, bookmarks and the installed app.',
     body:
-      `<div class="wn-admin-form">` +
+      `<div class="wn-admin-fields">` +
       state +
       `<label>Override icon (PNG / JPEG / GIF / WebP / ICO, one image)<input type="file" id="wn-icon-file" accept="image/png,image/jpeg,image/gif,image/webp,image/vnd.microsoft.icon"></label>` +
-      `<div class="wn-admin-icon-actions"><button type="button" id="wn-icon-upload">Upload icon</button>` +
+      `<div class="wn-admin-actions"><button type="button" id="wn-icon-upload">Upload icon</button>` +
       `<button type="button" id="wn-icon-remove">Use default icons</button></div>` +
       `<p id="wn-icon-msg" class="wn-admin-msg" hidden></p>` +
       `</div>`,
@@ -322,9 +322,9 @@ export function usersBody(user: { sub: string } | null, rows: UserRecord[]): str
     help: `Revoking access means demoting to \u201cviewer\u201d: deleting the database row does not — the
        account re-provisions at the default role on its next request. The last remaining admin cannot be demoted.`,
     body: trs
-      ? `<table class="wn-users-table"><thead><tr><th>Name</th><th>Email</th><th>Subject</th>` +
-        `<th>Last login</th><th>Role</th></tr></thead><tbody>${trs}</tbody></table>`
-      : `<p class="wn-admin-msg">No one has signed in yet — accounts appear here after their first login.</p>`,
+      ? `<div class="wn-admin-table-wrap"><table class="wn-users-table"><thead><tr><th>Name</th><th>Email</th><th>Subject</th>` +
+        `<th>Last login</th><th>Role</th></tr></thead><tbody>${trs}</tbody></table></div>`
+      : `<p class="wn-admin-help">No one has signed in yet — accounts appear here after their first login.</p>`,
   })
 }
 
@@ -380,11 +380,11 @@ function oauthClientsCard(clients: OAuthClient[]): string {
        themselves the first time a user connects them; block one to refuse it.`,
     body:
       (trs
-        ? `<table class="wn-users-table"><thead><tr><th>Name</th><th>Client ID</th><th>Type</th>` +
+        ? `<div class="wn-admin-table-wrap"><table class="wn-users-table"><thead><tr><th>Name</th><th>Client ID</th><th>Type</th>` +
           `<th>Surface</th><th>Role</th><th>Created</th><th>Last used</th><th></th></tr></thead>` +
-          `<tbody>${trs}</tbody></table>`
-        : `<p class="wn-admin-msg">No clients yet.</p>`) +
-      `<fieldset class="wn-admin-fieldset wn-admin-form"><legend>New client</legend>` +
+          `<tbody>${trs}</tbody></table></div>`
+        : `<p class="wn-admin-help">No clients yet.</p>`) +
+      `<fieldset class="wn-admin-fieldset wn-admin-fields"><legend>New client</legend>` +
       `<label>Name<input type="text" id="wn-oauth-name" maxlength="100"></label>` +
       `<label>Type<select id="wn-oauth-type">` +
       `<option value="machine">Machine (client credentials; scripts, services, agents)</option>` +
@@ -431,9 +431,9 @@ function mcpConnectionsCard(
     help: `Revoking ends the app\u2019s access at once; the user is asked to approve it again
        the next time it connects.`,
     body: trs
-      ? `<table class="wn-users-table"><thead><tr><th>User</th><th>App</th><th>Scopes</th>` +
-        `<th>Connected</th><th>Last used</th><th></th></tr></thead><tbody>${trs}</tbody></table>`
-      : `<p class="wn-admin-msg">No one has connected an MCP app yet.</p>`,
+      ? `<div class="wn-admin-table-wrap"><table class="wn-users-table"><thead><tr><th>User</th><th>App</th><th>Scopes</th>` +
+        `<th>Connected</th><th>Last used</th><th></th></tr></thead><tbody>${trs}</tbody></table></div>`
+      : `<p class="wn-admin-help">No one has connected an MCP app yet.</p>`,
   })
 }
 
@@ -449,7 +449,7 @@ export function integrationsBody(data: IntegrationsData | null): string {
     return card({
       id: 'wn-oauth-clients',
       title: 'API &amp; MCP',
-      body: `<p class="wn-admin-msg">The token API and MCP server are off. Set <code>PUBLIC_URL</code>
+      body: `<p class="wn-admin-help">The token API and MCP server are off. Set <code>PUBLIC_URL</code>
              to this site's public origin to enable them.</p>`,
     })
   }
