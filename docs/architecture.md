@@ -76,7 +76,7 @@ Boundary rules (enforced by tooling):
   the read path is escaped or safety-gated inside the plugins (href/src
   policy, no raw-HTML markdown plugin); these bands are deliberately outside
   that invariant and writable only via `PUT /api/settings` (**admin role** —
-  see `docs/api.md` trust model). The `/admin` page omits the bands so
+  see `docs/api.md` trust model). The `/admin` tabs omit the bands so
   broken branding can never hide the recovery form.
 - **Nav-page links are engine-extracted chrome:** the `navSlug` setting
   designates a page whose top-level list items containing internal links
@@ -150,7 +150,7 @@ Boundary rules (enforced by tooling):
   `EditorOptions.themeAppend` so `injectStyles` (`editor-dom.ts`) appends the
   same-id style directly after `#worldnotes-styles` (the older `theme` option
   still REPLACES the base sheet and is untouched). Reader ETags hash the theme
-  CSS; `/admin` is deliberately passed no `themeCss` (anti-lockout). Admin
+  CSS; the `/admin` tabs are deliberately passed no `themeCss` (anti-lockout). Admin
   `?previewTheme=<id>` is resolved per request in `routes/pages-html.ts`
   (`resolveTheme`) and forces `no-store`/no-304. No renderer grammar changes.
 - **Text fidelity:** the editor document IS the markdown source. Live
@@ -412,7 +412,7 @@ Public, no query strings anywhere:
 | `GET /`                                                   | configured home page, else the index listing                                                               | anon ok                         |
 | `GET /all`                                                | index (page list + search form island)                                                                     | anon ok                         |
 | `GET /search`, `GET /search/{terms}`                      | search form + ranked fuzzy results with snippets (`PagesRepository.search`)                                | anon ok                         |
-| `GET /admin`                                              | settings form (search, home page, branding, access, Users, OAuth clients, MCP connections; bands omitted)  | admins (`403` HTML for others)  |
+| `GET /admin`, `GET /admin/{tab}`                          | settings tabs: General (`/admin`), `appearance`, `access`, `users`, `integrations`; data loaded per tab (`routes/admin.ts`), markup in `render/admin-page.ts`, inline scripts in `render/admin-scripts.ts`; bands and theme omitted | admins (`403` HTML for others; unknown tab 404) |
 | `GET /edit`, `GET /edit/{slug}`                           | legacy 302s → `/`, `/{slug}`                                                                               | —                               |
 | `GET /{slug}` (catch-all, last)                           | editor shell (editor\|admin) / SSR article (viewer/anon); former slug → 301 to the current one; miss → 404 document (customizable) | mixed (anon reads gate)         |
 | `GET /api/pages`, `GET /api/pages/{slug}`                 | JSON reads + ETags (former slug → 301)                                                                     | anon ok (403 when login-only)   |

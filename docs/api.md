@@ -188,7 +188,7 @@ Without `PUBLIC_URL` none of the routes below exist (404).
 ### Clients, scopes, roles
 
 - **Machine clients** (client credentials) are created by an admin in
-  `/admin` → OAuth clients, for one surface (API **or** MCP) and with a role
+  `/admin/integrations` → OAuth clients, for one surface (API **or** MCP) and with a role
   (`viewer` or `editor`). The secret (`wn_cs_…`) is shown once; rotating it
   invalidates the old secret and every token of the client at once.
 - **MCP apps** (users sign in) are either registered by an admin (exact
@@ -199,7 +199,7 @@ Without `PUBLIC_URL` none of the routes below exist (404).
   is pinned to the checked address —, no redirects, a 2 s DNS lookup and a
   5 s total deadline, ≤ 5 KiB, cached per `Cache-Control` between 5 min and
   24 h; its `client_id` must equal its URL; only
-  `token_endpoint_auth_method: none`). The app is listed in `/admin` once a
+  `token_endpoint_auth_method: none`). The app is listed in `/admin/integrations` once a
   signed-in user reaches its consent step (a signed-out request is checked
   but stores nothing). Admins can block such an app.
   Dynamic client registration is not supported.
@@ -296,7 +296,7 @@ the `io.modelcontextprotocol/oauth-client-credentials` extension.
 ### Administration
 
 Admin only, strict same-origin (`Origin` required), `no-store`; ids travel
-in the body. `/admin` drives them.
+in the body. `/admin/integrations` drives them.
 
 | Verb | Path | Notes |
 | --- | --- | --- |
@@ -314,7 +314,7 @@ Role management (admin only, `src/server/routes/users-api.ts`).
 | --------------------- | ---- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `PUT /api/users/role` | —    | admin + **strict** same-origin | body `{sub, role}` (`sub` travels in the BODY — OIDC subs may contain `/`); `role` validated against the enum before touching the store |
 
-- **No `GET /api/users`**: the `/admin` Users table renders server-side from
+- **No `GET /api/users`**: the `/admin/users` table renders server-side from
   the repository (same posture as settings having no GET).
 - Responses: `200 {user, changed}` (same-role writes are a `changed:false`
   no-op), `400` malformed body, `401` anonymous, `403` viewer/editor caller
@@ -329,7 +329,8 @@ Role management (admin only, `src/server/routes/users-api.ts`).
 ## Settings
 
 Instance-wide settings — **admin only**, persisted in a `settings`
-key/value table and editable from `GET /admin`.
+key/value table and editable from the `/admin` tabs (each settings card
+PUTs only its own fields).
 
 | Verb                | Path  | Auth                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Notes |
 | ------------------- | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
@@ -346,7 +347,7 @@ key/value table and editable from `GET /admin`.
   inline scan), so fence/table regions and the full list-marker grammar
   behave exactly like the rendered page. Nested items, non-list links,
   external/anchor targets, and unfoldable slugs are skipped; max 8 links,
-  labels truncated to 40 chars. `/admin` names the empty state when the nav
+  labels truncated to 40 chars. `/admin` (General) names the empty state when the nav
   page is set but yields no links. The parse is cached in the render cache
   (`nav:{slug}`) and re-parsed when the nav page is saved or the setting
   changes.
@@ -371,7 +372,7 @@ key/value table and editable from `GET /admin`.
   `POST /api/media` (below); setting a new id **deletes the row the setting
   previously pointed at**, so a replace or clear leaves no orphan behind. A
   partial restore can leave the setting pointing at a deleted row — harmless
-  (dead image link), and the `/admin` page names the state with a recovery
+  (dead image link), and `/admin/appearance` names the state with a recovery
   note.
 - `requireLogin` (default `false`) — **login-only mode**: every read surface
   requires a session. Anonymous HTML reads (including `/`, `/all`, `/search*`
@@ -411,10 +412,11 @@ script-execution-as-admin for every reader (there is no CSP), so treat the
 IdP audience as the outer gate AND the bootstrap as the inner one: set
 `BOOTSTRAP_ADMIN_SUBS` before the first roles-enabled boot that has live
 sessions. Concurrent PUTs remain last-write-wins (no versioning), so two
-admins editing different fields can clobber each other. The `/admin` page
-deliberately renders the bands nowhere — broken branding cannot bury the
-recovery form. Nav-page links ARE rendered on `/admin` (server-escaped
-chrome, not raw content — same reasoning as the site name).
+admins editing different fields can clobber each other (each `/admin` card
+sends only its own fields, which narrows but does not close this). No
+`/admin` tab renders the bands — broken branding cannot bury the recovery
+form. Nav-page links ARE rendered on `/admin` tabs (server-escaped chrome,
+not raw content — same reasoning as the site name).
 
 **Theme CSS trust note:** theme CSS is raw, admin-authored text emitted
 verbatim into an inline `<style>` — **no new privilege class**: the header/
@@ -452,7 +454,7 @@ stylesheet (reader: in `<head>` after the built-in sheet; editor: embedded in
 the shell config and appended by the client directly after
 `#worldnotes-styles`), so a theme overrides tokens/rules through the cascade
 without `!important` and a syntactically broken theme degrades to the default
-look. `/admin` never receives theme CSS (anti-lockout, same precedent as the
+look. No `/admin` tab receives theme CSS (anti-lockout, same precedent as the
 HTML bands). Themes ride the existing gates: login-only mode withholds
 nothing extra, because the CSS is part of the (already gated) HTML.
 
@@ -479,7 +481,7 @@ browsers revalidate within the normal ≤ 60 s window.
 HTML read route (`/`, `/{slug}`, `/all`, `/search…`, 404 documents) to render
 with that theme instead of the active one. The response is `no-store` and
 never answers `304`; every other session and unknown/malformed ids ignore the
-parameter. The `/admin` gallery's Preview links use it.
+parameter. The gallery's Preview links (`/admin/appearance`) use it.
 
 ## Media
 
@@ -586,9 +588,16 @@ already cached publicly-cached stay readable at the cache until they expire
 - `GET /search/{terms}` — ranked results with highlighted snippets (see
   Search; no query strings anywhere on public routes). Malformed percent
   escapes in `{terms}`, or terms over 200 characters, answer 400.
-- `GET /admin` — admin settings form (**admin role only**; authenticated
-  non-admins get the `403` HTML document, anonymous get `401` JSON — the
-  page is a known operator route, not a public surface).
+- `GET /admin`, `GET /admin/{tab}` — admin settings, one server-rendered page
+  per tab: `/admin` (General: site name, home and nav pages, feature toggles),
+  `/admin/appearance` (themes, favicon, header/footer HTML), `/admin/access`
+  (login-only mode, status pages), `/admin/users` (roles),
+  `/admin/integrations` (OAuth clients, MCP connections). **Admin role
+  only**; authenticated non-admins get the `403` HTML document, anonymous get
+  `401` JSON — the pages are known operator routes, not a public surface, and
+  no header link points at them. An unknown tab (including
+  `/admin/general`) answers `404`. Leaving a tab with unsaved edits asks
+  first.
 
 Status pages: `404`/`403` HTML documents render the designated
 `notFoundSlug` / `forbiddenSlug` page markdown inside normal chrome when set
