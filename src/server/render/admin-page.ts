@@ -215,11 +215,7 @@ function faviconCard({ mediaId, row }: FaviconState): string {
   })
 }
 
-export function appearanceBody(
-  s: AppSettings,
-  themes: ThemeRow[],
-  favicon: FaviconState,
-): string {
+export function appearanceBody(s: AppSettings, themes: ThemeRow[], favicon: FaviconState): string {
   return (
     themesCard(themes, s.activeThemeId) +
     faviconCard(favicon) +

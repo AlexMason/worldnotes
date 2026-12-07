@@ -436,9 +436,9 @@ describe('admin page roles & users section', () => {
     const { config, app } = await make({ boss: 'admin', peeker: 'viewer' })
     const admin = cookieFor(config, 'boss')
     for (const url of ['/admin/nope', '/admin/general']) {
-      expect((await app.inject({ method: 'GET', url, headers: { cookie: admin } })).statusCode).toBe(
-        404,
-      )
+      expect(
+        (await app.inject({ method: 'GET', url, headers: { cookie: admin } })).statusCode,
+      ).toBe(404)
     }
     expect((await app.inject({ method: 'GET', url: '/admin/users' })).statusCode).toBe(401)
     const viewer = await app.inject({
