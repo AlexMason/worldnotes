@@ -16,7 +16,7 @@ alone, from an admin-authored theme. No forking, no `!important`.
 
 ## How a theme is applied
 
-1. Admins author themes in the **admin gallery** (`/admin`): create / edit
+1. Admins author themes in the **admin gallery** (`/admin/appearance`): create / edit
    a named stylesheet (up to **64 KB**), then **activate** one. Exactly one
    theme (or none) is active at a time. Admins can look at a theme before
    activating it with `/?previewTheme=<id>` (admin-only, never cached; the
@@ -28,7 +28,7 @@ alone, from an admin-authored theme. No forking, no `!important`.
    - the **editor** (config embedded in the edit shell; the client injects
      the style directly after `<style id="worldnotes-styles">` via
      `EditorOptions.themeAppend`).
-3. **`/admin` never gets the theme.** A broken theme must not bury the form
+3. **No `/admin` tab gets the theme.** A broken theme must not bury the form
    used to recover it (same anti-lockout rule as the header/footer bands).
 4. Because the theme sits later in the cascade at equal specificity, it
    simply **overrides tokens**: declare them on `:root`. A theme owns both
@@ -384,10 +384,12 @@ the stable hooks are the `.wn-*` classes:
   `.wn-overlay`, `.wn-toast*`, `.wn-shortcuts*`.
 - **Reader-only:** `ul.wn-page-list`, `.wn-search-form`, `.wn-status`,
   `.wn-site-header` / `.wn-site-footer` (bands, both surfaces),
-  `.wn-admin-form`, `.wn-users-table`, `.wn-visually-hidden`. The admin
-  themes gallery (`.wn-themes`, `.wn-theme*`) is styled with the same tokens,
-  but `/admin` never loads a theme, so none of the `/admin` selectors are
-  themeable.
+  `.wn-users-table`, `.wn-visually-hidden`. The admin tabs (`.wn-admin-tabs`,
+  `.wn-admin-card`, `.wn-admin-fields`, `.wn-admin-fieldset`,
+  `.wn-admin-actions`, `.wn-admin-help`, `.wn-admin-msg`,
+  `.wn-admin-table-wrap`) and the themes gallery (`.wn-themes`, `.wn-theme*`)
+  are styled with the same tokens, but `/admin` never loads a theme, so none
+  of the `/admin` selectors are themeable.
 
 Theme selectors written for the old editor DOM — `div[data-line]` lines
 inside `.wn-editor`, `.wn-table[data-expanded]` — no longer match in the
@@ -459,7 +461,7 @@ keep equal-width flex cells. This is a deliberate editor-only divergence.
 admin-authored **raw HTML** shown to all readers: inside `<main>` on the
 reader, inside the scrollable `.wn-editor-wrap` above/below the content
 column in the editor (so they align with the `--wn-measure` column on both).
-The `/admin` page shows the site name but never the bands or the theme
+The `/admin` tabs show the site name but never the bands or the theme
 (anti-lockout). The site name suffixes every tab title and relabels the
 breadcrumb root (`EditorOptions.homeLabel`).
 

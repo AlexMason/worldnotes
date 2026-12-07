@@ -91,31 +91,56 @@ ul.wn-page-list a:hover, .wn-status a:hover { color: var(--wn-color-link-hover, 
   border: 1px solid var(--wn-color-button-border, var(--wn-color-accent, #1a5fb4));
   background: var(--wn-color-button-bg, transparent);
   color: var(--wn-color-button-fg, var(--wn-color-accent, #1a5fb4)); cursor: pointer; }
-.wn-admin-form { display: flex; flex-direction: column; gap: .9rem; max-width: var(--wn-admin-form-width, 32rem); }
-.wn-admin-form label { display: flex; flex-direction: column; gap: .3rem;
+/* Admin tabs (never themed, see docs/theming.md): a tab bar, then one card
+   per concern. Controls are styled card-wide; .wn-admin-fields caps a form
+   column; tables take the card's full width and scroll inside it. */
+.wn-admin-tabs { display: flex; gap: .2rem; margin: 0 0 1.5rem; overflow-x: auto;
+  border-bottom: 1px solid var(--wn-color-border, #e3ded4);
   font: var(--wn-font-size-small, 14px)/1.4 var(--wn-font-ui, system-ui, sans-serif); }
-.wn-admin-form label.checkbox { flex-direction: row; align-items: center; gap: .5rem; }
-.wn-admin-form input[type='text'] { font: inherit; padding: var(--wn-padding-input, .35em .6em);
+.wn-admin-tabs a { flex: 0 0 auto; padding: .55em .9em; margin-bottom: -1px; white-space: nowrap;
+  text-decoration: none; color: var(--wn-color-fg-muted, #6f6a61); border-bottom: 2px solid transparent; }
+.wn-admin-tabs a:hover { color: var(--wn-color-fg, #23211d); }
+.wn-admin-tabs a[aria-current='page'] { color: var(--wn-color-accent, #1a5fb4); font-weight: 600;
+  border-bottom-color: var(--wn-color-accent, #1a5fb4); }
+.wn-admin-card { display: flex; flex-direction: column; gap: .9rem; margin: 0 0 1.5rem; padding: 1rem 1.2rem;
+  border: 1px solid var(--wn-color-border, #e3ded4); border-radius: var(--wn-radius-dropdown, 6px); }
+.wn-admin-card h2, .wn-admin-card h3 { margin: 0; font-family: var(--wn-font-heading, var(--wn-font-family, serif));
+  font-weight: var(--wn-font-weight-heading, 700); }
+.wn-admin-card h2 { font-size: 1.2rem; }
+.wn-admin-card h3 { font-size: 1rem; }
+.wn-admin-card p { margin: 0; }
+.wn-admin-card > h2 + .wn-admin-help { margin-top: -.5rem; }
+.wn-admin-fields { display: flex; flex-direction: column; gap: .9rem; max-width: var(--wn-admin-form-width, 32rem); }
+.wn-admin-fieldset { margin: 0; padding: .8rem 1rem;
+  border: 1px solid var(--wn-color-border, #e3ded4); border-radius: var(--wn-radius-control, 6px); }
+.wn-admin-fieldset legend { padding: 0 .3em; font: 600 var(--wn-font-size-small, 14px)/1.4 var(--wn-font-ui, system-ui, sans-serif); }
+.wn-admin-card label { display: flex; flex-direction: column; gap: .3rem;
+  font: var(--wn-font-size-small, 14px)/1.4 var(--wn-font-ui, system-ui, sans-serif); }
+.wn-admin-card label.checkbox { flex-direction: row; align-items: center; gap: .5rem; }
+.wn-admin-card input[type='text'], .wn-admin-card select { font: inherit; padding: var(--wn-padding-input, .35em .6em);
   border: 1px solid var(--wn-color-input-border, var(--wn-color-border, #e3ded4)); border-radius: var(--wn-radius-control, 6px);
   background: var(--wn-color-input-bg, var(--wn-color-bg, #fbfaf7)); color: var(--wn-color-input-fg, var(--wn-color-fg, #23211d)); }
-.wn-admin-form textarea { font: 13px/1.5 var(--wn-font-mono, ui-monospace, Menlo, monospace); min-height: 5.5rem;
+.wn-admin-card textarea { font: 13px/1.5 var(--wn-font-mono, ui-monospace, Menlo, monospace); min-height: 5.5rem;
   padding: var(--wn-padding-input, .35em .6em);
   border: 1px solid var(--wn-color-input-border, var(--wn-color-border, #e3ded4)); border-radius: var(--wn-radius-control, 6px);
   background: var(--wn-color-input-bg, var(--wn-color-bg, #fbfaf7)); color: var(--wn-color-input-fg, var(--wn-color-fg, #23211d)); resize: vertical; }
-.wn-admin-form button { align-self: flex-start; font: inherit; padding: var(--wn-padding-button, .4em 1.1em);
+.wn-admin-card button { align-self: flex-start; font: inherit; padding: var(--wn-padding-button, .4em 1.1em);
   border-radius: var(--wn-radius-control, 6px);
   border: 1px solid var(--wn-color-button-border, var(--wn-color-accent, #1a5fb4));
   background: var(--wn-color-button-bg, transparent);
   color: var(--wn-color-button-fg, var(--wn-color-accent, #1a5fb4)); cursor: pointer; }
+.wn-admin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.wn-admin-help { color: var(--wn-color-fg-muted, #6f6a61);
+  font: var(--wn-font-size-small, 14px)/1.45 var(--wn-font-ui, system-ui, sans-serif); }
 .wn-admin-msg { color: var(--wn-color-admin-msg, var(--wn-color-accent, #1a5fb4));
   font: var(--wn-font-size-small, 14px)/1.4 var(--wn-font-ui, system-ui, sans-serif); }
+.wn-admin-table-wrap { overflow-x: auto; }
 .wn-users-table { border-collapse: collapse; font: var(--wn-font-size-small, 14px)/1.5 var(--wn-font-ui, system-ui, sans-serif); width: 100%; }
 .wn-users-table th, .wn-users-table td { text-align: left; padding: .35rem .6rem .35rem 0;
   border-bottom: 1px solid var(--wn-color-table-border, var(--wn-color-border, #e3ded4)); vertical-align: top; }
 .wn-users-table select { font: inherit; margin-right: .4rem; }
-/* Admin themes gallery (admin page only — never themed, see docs/theming.md). */
-.wn-themes h2, .wn-themes h3 { margin: 0; font-family: var(--wn-font-heading, var(--wn-font-family, serif));
-  font-weight: var(--wn-font-weight-heading, 700); }
+/* Themes gallery (Appearance tab). */
+.wn-themes { display: flex; flex-direction: column; gap: .9rem; }
 .wn-theme { display: flex; flex-direction: column; gap: .7rem; padding: .6rem .9rem;
   border: 1px solid var(--wn-color-border, #e3ded4); border-radius: var(--wn-radius-dropdown, 6px); }
 details.wn-theme { display: block; }
@@ -181,7 +206,9 @@ details.wn-theme > summary { cursor: pointer; font: var(--wn-font-size-small, 14
   .wn-search-form input { flex: 1 1 100%; }
   .wn-search-form input, .wn-search-form button {
     min-height: var(--wn-touch-target, 44px); /* comfortable touch targets */ }
-  .wn-theme-actions button, .wn-theme-actions a { min-height: var(--wn-touch-target, 44px); }
+  .wn-admin-card { padding: .8rem; }
+  .wn-admin-tabs a { display: inline-flex; align-items: center; min-height: var(--wn-touch-target, 44px); }
+  .wn-admin-card button, .wn-theme-actions a { min-height: var(--wn-touch-target, 44px); }
   .wn-theme-actions a { display: inline-flex; align-items: center; padding: 0 .4em; }
 }
 `.trim()
@@ -294,11 +321,8 @@ export function renderLayout(opts: LayoutOptions): string {
     actions.push('<a href="/all">All pages</a>')
   }
   if (opts.user) {
-    // Admin chrome is role-gated; the identity/sign-out shows for everyone
-    // with a session (viewers included — they read, they don't manage).
-    if (opts.user.role === 'admin') {
-      actions.push('<a href="/admin">Admin settings</a>')
-    }
+    // The identity/sign-out shows for everyone with a session. No Admin
+    // link: admins reach the settings at /admin directly.
     actions.push(
       opts.authDisabled
         ? `<span title="dev mode">${escapeHtml(opts.user.name ?? opts.user.sub)}</span>`

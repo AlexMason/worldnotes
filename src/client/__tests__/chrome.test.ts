@@ -16,7 +16,6 @@ const BASE: EditorShellConfig = {
   footerHtml: '',
   userName: 'ada',
   authDisabled: false,
-  userRole: 'editor',
 }
 
 function actionsFor(cfg: Partial<EditorShellConfig>, navigate = vi.fn()): HTMLElement {
@@ -29,13 +28,10 @@ function actionsFor(cfg: Partial<EditorShellConfig>, navigate = vi.fn()): HTMLEl
 }
 
 describe('mountHeaderActions', () => {
-  it('gates Admin on the admin role and shows sign-out when auth is on', () => {
-    expect(
-      Array.from(actionsFor({ userRole: 'editor' }).children).map((c) => c.textContent),
-    ).toEqual(['Sign out (ada)'])
-    expect(
-      Array.from(actionsFor({ userRole: 'admin' }).children).map((c) => c.textContent),
-    ).toEqual(['Admin settings', 'Sign out (ada)'])
+  it('shows sign-out when auth is on, and no Admin link even for admins', () => {
+    expect(Array.from(actionsFor({}).children).map((c) => c.textContent)).toEqual([
+      'Sign out (ada)',
+    ])
   })
 
   it('internal nav links navigate via the callback instead of following href', () => {
@@ -59,10 +55,9 @@ describe('mountHeaderActions', () => {
     actions.className = 'wn-actions'
     container.appendChild(actions)
     const onMovePage = vi.fn()
-    mountHeaderActions(container, { ...BASE, userRole: 'admin' }, vi.fn(), onMovePage)
+    mountHeaderActions(container, BASE, vi.fn(), onMovePage)
     expect(Array.from(actions.children).map((c) => c.textContent)).toEqual([
       'Move page…',
-      'Admin settings',
       'Sign out (ada)',
     ])
     const ev = new MouseEvent('click', { bubbles: true, cancelable: true })

@@ -9,7 +9,6 @@ import { escapeHtml } from './layout'
 import { iconTagsHtml } from './icons'
 import { pwaTagsHtml, SW_REGISTER_SCRIPT } from './pwa'
 import { composeDocTitle } from '../../shared/doc-title'
-import type { Role } from '../../shared/roles'
 import type { EditorShellConfig, NavLink } from '../../shared/dto'
 
 export interface EditorShellOptions {
@@ -43,8 +42,6 @@ export interface EditorShellOptions {
   themeCss: string
   userName: string | null
   authDisabled: boolean
-  /** Session role carried into the client config (chrome gating). */
-  userRole: Role
   /**
    * The page's persisted content + version, embedded so the editor can seed
    * its buffer and `If-Match` without a fetch on first paint. Null for pages
@@ -90,7 +87,6 @@ export function editorShellHtml(slug: string, opts: EditorShellOptions): string 
     themeCss: opts.themeCss,
     userName: opts.userName,
     authDisabled: opts.authDisabled,
-    userRole: opts.userRole,
   }
   const page = {
     slug,
