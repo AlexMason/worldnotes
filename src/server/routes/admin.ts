@@ -23,6 +23,7 @@ import type { ReaderRenderer } from '../render/reader'
 import type { RenderCache } from '../cache'
 import type { ServerConfig } from '../config'
 import {
+  DIRTY_SCRIPT,
   ICON_SCRIPT,
   OAUTH_SCRIPT,
   SETTINGS_SCRIPT,
@@ -181,7 +182,7 @@ export async function registerAdminRoutes(app: FastifyInstance, deps: AdminDeps)
         ...(general ? [] : [{ href: tab.path, label: tab.label }]),
       ],
       ...chromeFor(req.user, s, navLinks, deps),
-      scripts,
+      scripts: DIRTY_SCRIPT + scripts,
     })
     return reply
       .header('content-type', 'text/html; charset=utf-8')

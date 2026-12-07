@@ -4,6 +4,29 @@
 // appends only the scripts a tab needs; each one no-ops when its markup is
 // absent.
 
+// Unsaved-changes guard, prepended to every tab's scripts. Editing a control
+// marks its nearest [data-dirty-scope] with data-dirty; while any element
+// carries it the browser asks before leaving (tab links, crumbs, reloads,
+// closing). A successful save cleans only its own scope via
+// wnAdmin.clean(el), so the reload that follows still asks when another
+// card has unsaved edits.
+export const DIRTY_SCRIPT = `
+(function () {
+  function scopeOf(el) { return el.closest('[data-dirty-scope]'); }
+  function mark(e) { var s = scopeOf(e.target); if (s) s.setAttribute('data-dirty', ''); }
+  document.addEventListener('input', mark);
+  document.addEventListener('change', mark);
+  window.addEventListener('beforeunload', function (e) {
+    if (!document.querySelector('[data-dirty]')) return;
+    e.preventDefault();
+    e.returnValue = '';
+  });
+  window.wnAdmin = {
+    clean: function (el) { var s = scopeOf(el); if (s) s.removeAttribute('data-dirty'); },
+  };
+})();
+`
+
 // Settings cards: every form.wn-admin-settings saves on its own, and its
 // PUT /api/settings body carries ONLY that form's named controls (the API
 // applies just the fields it receives). Checkboxes send booleans; inputs
@@ -32,7 +55,7 @@ export const SETTINGS_SCRIPT = `
         show('Save failed — network error.');
         return;
       }
-      if (res.ok) { window.location.reload(); return; }
+      if (res.ok) { window.wnAdmin.clean(form); window.location.reload(); return; }
       var detail = '';
       try { detail = (await res.json()).error || ''; } catch (err) { /* ignore */ }
       show(detail ? 'Save failed — ' + detail : 'Save failed — check the values and try again.');
@@ -57,7 +80,7 @@ export const ICON_SCRIPT = `
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    if (res.ok) { window.location.reload(); return; }
+    if (res.ok) { window.wnAdmin.clean(fileInput); window.location.reload(); return; }
     var detail = '';
     try { detail = (await res.json()).error || ''; } catch (err) { /* ignore */ }
     show('Save failed — ' + (detail || 'check the image and try again.'));
@@ -111,6 +134,7 @@ export const USERS_SCRIPT = `
         return;
       }
       if (res.ok) {
+        window.wnAdmin.clean(row);
         msg.textContent = 'Saved.';
         return;
       }
@@ -167,6 +191,7 @@ export const OAUTH_SCRIPT = `
     show(msg, 'Creating…');
     var r = await call('/api/oauth-clients', body);
     if (!r.ok) { show(msg, 'Create failed — ' + failure(r)); return; }
+    window.wnAdmin.clean(create);
     if (r.data.secret) { show(msg, 'Created.'); reveal(r.data.client.id, r.data.secret); }
     else location.reload();
   });
@@ -227,12 +252,14 @@ export const THEMES_SCRIPT = `
   }
   function bind(msg) {
     function show(text) { msg.hidden = false; msg.textContent = text; }
-    async function run(method, url, body) {
+    // saves: a successful save/create/delete leaves nothing unsaved in this
+    // block; activate/deactivate keep its pending edits guarded.
+    async function run(method, url, body, saves) {
       show('Working…');
       var r;
       try { r = await call(method, url, body); }
       catch (err) { show('Request failed — network error.'); return; }
-      if (r.ok) { window.location.reload(); return; }
+      if (r.ok) { if (saves) window.wnAdmin.clean(msg); window.location.reload(); return; }
       show('Failed — ' + (r.detail || r.status));
     }
     return run;
@@ -249,7 +276,7 @@ export const THEMES_SCRIPT = `
     var msg = root.querySelector('.wn-theme-msg');
     var run = bind(msg);
     root.querySelector('.wn-theme-save').addEventListener('click', function () {
-      run('PUT', '/api/themes/' + id, fields(root));
+      run('PUT', '/api/themes/' + id, fields(root), true);
     });
     var activate = root.querySelector('.wn-theme-activate');
     if (activate) activate.addEventListener('click', function () {
@@ -260,7 +287,7 @@ export const THEMES_SCRIPT = `
       run('PUT', '/api/settings', { activeThemeId: null });
     });
     root.querySelector('.wn-theme-delete').addEventListener('click', function () {
-      if (window.confirm('Delete this theme?')) run('DELETE', '/api/themes/' + id);
+      if (window.confirm('Delete this theme?')) run('DELETE', '/api/themes/' + id, undefined, true);
     });
   });
   var fresh = document.getElementById('wn-theme-new');
@@ -268,7 +295,7 @@ export const THEMES_SCRIPT = `
     var freshMsg = fresh.querySelector('.wn-theme-msg');
     var freshRun = bind(freshMsg);
     fresh.querySelector('.wn-theme-create').addEventListener('click', function () {
-      freshRun('POST', '/api/themes', fields(fresh));
+      freshRun('POST', '/api/themes', fields(fresh), true);
     });
   }
 })();

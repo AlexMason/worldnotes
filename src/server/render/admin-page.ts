@@ -66,7 +66,7 @@ export function settingsCard(o: Omit<CardOptions, 'body'> & { fields: string }):
     title: o.title,
     help: o.help,
     body:
-      `<form class="wn-admin-settings wn-admin-fields">` +
+      `<form class="wn-admin-settings wn-admin-fields" data-dirty-scope>` +
       o.fields +
       `<div class="wn-admin-actions"><button type="submit">Save</button>` +
       `<p class="wn-admin-msg wn-admin-status" role="status" hidden></p></div>` +
@@ -150,7 +150,7 @@ function themesCard(themes: ThemeRow[], activeId: number | null): string {
   const blocks = themes
     .map(
       (t) =>
-        `<details class="wn-theme" data-theme-id="${t.id}"${t.id === activeId ? ' open' : ''}>` +
+        `<details class="wn-theme" data-theme-id="${t.id}" data-dirty-scope${t.id === activeId ? ' open' : ''}>` +
         `<summary>${escapeHtml(t.name)}${
           t.id === activeId ? ' <span class="wn-theme-badge">active</span>' : ''
         }${t.description ? ` \u2014 <span class="wn-theme-desc">${escapeHtml(t.description)}</span>` : ''}</summary>` +
@@ -177,7 +177,7 @@ function themesCard(themes: ThemeRow[], activeId: number | null): string {
       `<div class="wn-themes">` +
       `<p class="${active || activeId === null ? 'wn-admin-help' : 'wn-admin-msg'}">${status}</p>` +
       (blocks || `<p class="wn-admin-help">No themes yet \u2014 create one below.</p>`) +
-      `<div id="wn-theme-new" class="wn-theme wn-theme-new"><h3>New theme</h3>` +
+      `<div id="wn-theme-new" class="wn-theme wn-theme-new" data-dirty-scope><h3>New theme</h3>` +
       themeFields(null) +
       `<div class="wn-theme-actions"><button type="button" class="wn-theme-create">Create theme</button></div>` +
       `<p class="wn-theme-msg wn-admin-msg" hidden></p></div>` +
@@ -205,7 +205,7 @@ function faviconCard({ mediaId, row }: FaviconState): string {
     title: 'Favicon',
     help: 'The icon browsers show in tabs, bookmarks and the installed app.',
     body:
-      `<div class="wn-admin-fields">` +
+      `<div class="wn-admin-fields" data-dirty-scope>` +
       state +
       `<label>Override icon (PNG / JPEG / GIF / WebP / ICO, one image)<input type="file" id="wn-icon-file" accept="image/png,image/jpeg,image/gif,image/webp,image/vnd.microsoft.icon"></label>` +
       `<div class="wn-admin-actions"><button type="button" id="wn-icon-upload">Upload icon</button>` +
@@ -298,7 +298,7 @@ export function usersBody(user: { sub: string } | null, rows: UserRecord[]): str
   const trs = rows
     .map(
       (u) =>
-        `<tr data-sub="${escapeHtml(u.sub)}">` +
+        `<tr data-sub="${escapeHtml(u.sub)}" data-dirty-scope>` +
         `<td>${escapeHtml(u.name ?? '\u2014')}</td>` +
         `<td>${escapeHtml(u.email ?? '\u2014')}</td>` +
         `<td><code>${escapeHtml(u.sub)}</code>${
@@ -384,7 +384,7 @@ function oauthClientsCard(clients: OAuthClient[]): string {
           `<th>Surface</th><th>Role</th><th>Created</th><th>Last used</th><th></th></tr></thead>` +
           `<tbody>${trs}</tbody></table></div>`
         : `<p class="wn-admin-help">No clients yet.</p>`) +
-      `<fieldset class="wn-admin-fieldset wn-admin-fields"><legend>New client</legend>` +
+      `<fieldset class="wn-admin-fieldset wn-admin-fields" data-dirty-scope><legend>New client</legend>` +
       `<label>Name<input type="text" id="wn-oauth-name" maxlength="100"></label>` +
       `<label>Type<select id="wn-oauth-type">` +
       `<option value="machine">Machine (client credentials; scripts, services, agents)</option>` +
