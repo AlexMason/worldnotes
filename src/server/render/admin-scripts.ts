@@ -254,14 +254,19 @@ export const THEMES_SCRIPT = `
   }
   function bind(msg) {
     function show(text) { msg.hidden = false; msg.textContent = text; }
-    // saves: a successful save/create/delete leaves nothing unsaved in this
-    // block; activate/deactivate keep its pending edits guarded.
-    async function run(method, url, body, saves) {
+    // opts.cleanOnOk: a successful save/create/delete leaves nothing unsaved
+    // in this block; activate/deactivate keep its pending edits guarded.
+    async function run(method, url, body, opts) {
       show('Working…');
       var r;
       try { r = await call(method, url, body); }
       catch (err) { show('Request failed — network error.'); return; }
-      if (r.ok) { show('Done.'); if (saves) window.wnAdmin.clean(msg); window.location.reload(); return; }
+      if (r.ok) {
+        show('Done.');
+        if (opts && opts.cleanOnOk) window.wnAdmin.clean(msg);
+        window.location.reload();
+        return;
+      }
       show('Failed — ' + (r.detail || r.status));
     }
     return run;
@@ -278,7 +283,7 @@ export const THEMES_SCRIPT = `
     var msg = root.querySelector('.wn-theme-msg');
     var run = bind(msg);
     root.querySelector('.wn-theme-save').addEventListener('click', function () {
-      run('PUT', '/api/themes/' + id, fields(root), true);
+      run('PUT', '/api/themes/' + id, fields(root), { cleanOnOk: true });
     });
     var activate = root.querySelector('.wn-theme-activate');
     if (activate) activate.addEventListener('click', function () {
@@ -289,7 +294,8 @@ export const THEMES_SCRIPT = `
       run('PUT', '/api/settings', { activeThemeId: null });
     });
     root.querySelector('.wn-theme-delete').addEventListener('click', function () {
-      if (window.confirm('Delete this theme?')) run('DELETE', '/api/themes/' + id, undefined, true);
+      if (!window.confirm('Delete this theme?')) return;
+      run('DELETE', '/api/themes/' + id, undefined, { cleanOnOk: true });
     });
   });
   var fresh = document.getElementById('wn-theme-new');
@@ -297,7 +303,7 @@ export const THEMES_SCRIPT = `
     var freshMsg = fresh.querySelector('.wn-theme-msg');
     var freshRun = bind(freshMsg);
     fresh.querySelector('.wn-theme-create').addEventListener('click', function () {
-      freshRun('POST', '/api/themes', fields(fresh), true);
+      freshRun('POST', '/api/themes', fields(fresh), { cleanOnOk: true });
     });
   }
 })();
