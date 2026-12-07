@@ -392,7 +392,7 @@ describe('admin page roles & users section', () => {
     return { config, app }
   }
 
-  it('serves each tab with only its own cards and marks it current', async () => {
+  it('serves each tab with only its own cards and scripts, and marks it current', async () => {
     const { config, app } = await make({ boss: 'admin' })
     const cookie = cookieFor(config, 'boss')
     // Without PUBLIC_URL the Integrations tab shows its off-notice card,
@@ -404,16 +404,35 @@ describe('admin page roles & users section', () => {
       users: 'id="wn-card-users"',
       integrations: 'id="wn-oauth-clients"',
     }
+    // One token per inline script; a tab missing its script has dead controls.
+    const script = {
+      dirty: 'beforeunload',
+      settings: "querySelectorAll('form.wn-admin-settings')",
+      icon: "'/api/media'",
+      themes: "'/api/themes'",
+      users: "'/api/users/role'",
+      oauth: "'/api/oauth-clients'",
+    }
+    const needs: Record<(typeof ADMIN_TABS)[number]['id'], (keyof typeof script)[]> = {
+      general: ['dirty', 'settings'],
+      appearance: ['dirty', 'settings', 'icon', 'themes'],
+      access: ['dirty', 'settings'],
+      users: ['dirty', 'users'],
+      integrations: ['dirty', 'oauth'],
+    }
     for (const tab of ADMIN_TABS) {
       const res = await app.inject({ method: 'GET', url: tab.path, headers: { cookie } })
       expect(res.statusCode).toBe(200)
       expect(res.body).toContain(`<a href="${tab.path}" aria-current="page">${tab.label}</a>`)
-      expect(res.body.match(/<nav class="wn-admin-tabs"[^]*?<\/nav>/)![0]).toMatch(
-        /^(?:(?!aria-current)[^])*aria-current(?:(?!aria-current)[^])*$/,
-      )
+      const nav = res.body.match(/<nav class="wn-admin-tabs"[^]*?<\/nav>/)![0]
+      expect(nav.match(/aria-current/g)).toHaveLength(1)
       for (const other of ADMIN_TABS) {
         if (other.id === tab.id) expect(res.body).toContain(marker[other.id])
         else expect(res.body).not.toContain(marker[other.id])
+      }
+      for (const [name, token] of Object.entries(script)) {
+        if (needs[tab.id].includes(name as keyof typeof script)) expect(res.body).toContain(token)
+        else expect(res.body).not.toContain(token)
       }
     }
     await app.close()
