@@ -11,6 +11,7 @@ import { EDITOR_TOKENS_CSS, EDITOR_CONTENT_CSS, SITE_BANDS_CSS } from '../../cor
 import { composeDocTitle } from '../../shared/doc-title'
 import { iconTagsHtml } from './icons'
 import { pwaTagsHtml, SW_REGISTER_SCRIPT } from './pwa'
+import { LIGHTBOX_SCRIPT } from './lightbox'
 
 export function escapeHtml(text: string): string {
   return text
@@ -359,6 +360,7 @@ export function renderLayout(opts: LayoutOptions): string {
   const scripts =
     (opts.searchEnabled !== false ? `<script>${SEARCH_SCRIPT}</script>` : '') +
     (opts.scripts ? `<script>${opts.scripts}</script>` : '') +
+    `<script>${LIGHTBOX_SCRIPT}</script>` +
     `<script>${SW_REGISTER_SCRIPT}</script>`
 
   // Admin-trusted raw HTML bands, inside <main> around the content.

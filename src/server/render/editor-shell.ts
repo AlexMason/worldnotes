@@ -8,6 +8,7 @@
 import { escapeHtml } from './layout'
 import { iconTagsHtml } from './icons'
 import { pwaTagsHtml, SW_REGISTER_SCRIPT } from './pwa'
+import { LIGHTBOX_SCRIPT } from './lightbox'
 import { composeDocTitle } from '../../shared/doc-title'
 import type { EditorShellConfig, NavLink } from '../../shared/dto'
 
@@ -114,6 +115,7 @@ ${pwaTagsHtml()}
 <script id="wn-config" type="application/json">${embedJson(config, true)}</script>
 <script id="wn-page" type="application/json">${embedJson(page)}</script>
 <script>${SW_REGISTER_SCRIPT}</script>
+<script>${LIGHTBOX_SCRIPT}</script>
 <script src="${escapeHtml(opts.clientScriptSrc)}" type="module"></script>
 </body>
 </html>`

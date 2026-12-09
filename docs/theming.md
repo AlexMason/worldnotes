@@ -306,6 +306,7 @@ Shown as `token → fallback when unset`.
 | Tables                         | `--wn-color-table-border` → `border`; `--wn-color-table-head-bg` → `transparent`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Selection                      | `--wn-color-selection-fg` → `currentColor`                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | Shortcuts overlay              | `--wn-color-shortcuts-bg` → `surface`; `-fg` → `fg`; `-border` → `border`; `-group` → `fg-muted`; `-keys-bg` → `code-bg`; `-keys-fg` → `code`                                                                                                                                                                                                                                                                                                                                        |
+| Image lightbox                 | Full-screen image viewer opened by clicking an image (reader and editor). `--wn-color-lightbox-backdrop` (the dimmed overlay behind the image) → `rgba(0, 0, 0, 0.85)` |
 | Site bands                     | `--wn-color-band-fg` → `fg-muted`; `--wn-color-band-border` → `border`                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 ### Aliases (legacy chrome names)
@@ -352,6 +353,10 @@ the stable hooks are the `.wn-*` classes:
   `.wn-code-block` / `.wn-code-fence` / `.wn-code-line`,
   `.wn-table` / `-row` / `-head` / `-sep` / `-cells` / `-cell` / `-edge`,
   `.wn-align-left|center|right`, `.wn-image` / `-img` / `-alt` / `-src`.
+- **Image lightbox (both surfaces):** `dialog.wn-lightbox` (a modal
+  `<dialog>` appended to `<body>`, outside the article and editor DOM;
+  `[open]` while showing), `.wn-lightbox-img` (the fitted image). Content
+  images (`.wn-image-img`) carry `cursor: zoom-in`.
 - **Editor surface (CodeMirror 6):** `.wn-cm-host` (wraps the CM6 editor
   inside `.wn-editor-col`), `.wn-editor` (the CM6 content element,
   `.cm-content`), `.cm-line` (one per source line — there are no per-region

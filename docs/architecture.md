@@ -213,6 +213,20 @@ behavior as an inline script (`render/live-reader.ts`): it swaps the
 article, breadcrumbs and title from a revalidating fetch of its own URL.
 The hub is single-process, like the render cache.
 
+**Image lightbox:** clicking an engine-rendered image (`img.wn-image-img`)
+opens it full screen on both surfaces. ONE hand-written inline script
+(`render/lightbox.ts`, `LIGHTBOX_SCRIPT`) is emitted by `renderLayout` on
+every reader page and by the editor shell. It listens for clicks at the
+document level, so it survives live-reader article swaps and CM6 widget
+re-creation. Collapsed-line image widgets ignore CM6 events, so the click
+never moves the caret or edits text. The script opens a lazily created,
+reused native modal `<dialog class="wn-lightbox">` on `<body>`. The image is
+fitted but never upscaled, a click anywhere or Escape closes the dialog,
+and the browser restores focus. It skips images inside links, non-primary
+buttons and already-handled clicks, and does nothing without
+`HTMLDialogElement`. The src is copied from an `<img>` the image plugin
+already gated with `isSafeImageUrl`. Styles live in `EDITOR_CONTENT_CSS`.
+
 **Wiki-link resolution (relative vs root):** `[[beta]]` resolves under the
 page it is written on, `[[/beta]]` from the site root, and the configured
 home page (served at `/`) resolves relative targets from the root. The rule
