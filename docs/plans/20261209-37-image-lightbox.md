@@ -3,7 +3,7 @@ issue: 37
 title: Click an embedded image to view it full screen (lightbox)
 type: feature
 branch: feature/37-image-lightbox
-status: draft
+status: approved
 created: 2026-12-09
 mode: automated
 manual_review: deployed
