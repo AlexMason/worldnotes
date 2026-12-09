@@ -8,7 +8,7 @@ created: 2026-12-09
 mode: automated
 manual_review: deployed
 workspace: worktree   # chosen when landmark-plan creates the branch
-pr: ""
+pr: "https://github.com/AlexMason/worldnotes/pull/38"
 ---
 
 # Click an embedded image to view it full screen (lightbox)
