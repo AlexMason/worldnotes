@@ -148,7 +148,7 @@ Screenshots go in Implementation notes. Manual review is `deployed`: the user te
 
 ## Steps
 
-- [ ] 1. `feature: lightbox inline script and styles (#37 step 1/3)`. Add `src/server/render/lightbox.ts` (`LIGHTBOX_SCRIPT`), the lightbox CSS in `src/core/styles.ts` (`cursor: zoom-in` on `.wn-image-img`, dialog/img/scroll-lock rules, `--wn-color-lightbox-backdrop`), and `src/client/__tests__/lightbox-script.test.ts` (all unit cases above, including the CM6 editor case).
+- [x] 1. `feature: lightbox inline script and styles (#37 step 1/3)`. Add `src/server/render/lightbox.ts` (`LIGHTBOX_SCRIPT`), the lightbox CSS in `src/core/styles.ts` (`cursor: zoom-in` on `.wn-image-img`, dialog/img/scroll-lock rules, `--wn-color-lightbox-backdrop`), and `src/client/__tests__/lightbox-script.test.ts` (all unit cases above, including the CM6 editor case).
 - [ ] 2. `feature: emit the lightbox on reader pages and the editor shell (#37 step 2/3)`. Add the `<script>` tag in `renderLayout` and `editorShellHtml`, plus assertions in `pages-html.test.ts` and `edit-routes.test.ts`. Then run the real-browser check (reader + editor, desktop + mobile emulation) and record the results in Implementation notes.
 - [ ] 3. `docs: document the image lightbox (#37 step 3/3)`.
   - `docs/theming.md`: add `--wn-color-lightbox-backdrop` to the §3 table (new "Image lightbox" row) and `.wn-lightbox` / `.wn-lightbox-img` to "Selectors worth knowing".

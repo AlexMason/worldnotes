@@ -334,12 +334,26 @@ export const EDITOR_CONTENT_CSS = `
    shows only the picture; the editor hides the source while the line is
    collapsed and reveals it the instant the caret's line goes active (same
    affordance as hidden table pipes). */
-.wn-image-img { max-width: var(--wn-image-max-width, 100%); height: auto; border-radius: var(--wn-radius-image, 0); display: inline-block; vertical-align: middle; }
+.wn-image-img { max-width: var(--wn-image-max-width, 100%); height: auto; border-radius: var(--wn-radius-image, 0); display: inline-block; vertical-align: middle; cursor: zoom-in; }
 .wn-image-alt { color: var(--wn-color-image-alt, var(--wn-color-fg-muted, #6f6a61)); }
 .wn-image-src { color: var(--wn-color-punct, #a39b8d); }
 .wn-image > .wn-punct,
 .wn-image-alt,
 .wn-image-src { display: none; }
+
+/* Image lightbox (src/server/render/lightbox.ts) — a viewport-sized modal
+   <dialog> carrying the backdrop colour itself (::backdrop does not inherit
+   :root tokens in older engines); the image fits but is never upscaled. Page
+   scroll is locked while it is open. */
+html:has(dialog.wn-lightbox[open]) { overflow: hidden; }
+dialog.wn-lightbox {
+  box-sizing: border-box; width: 100vw; height: 100vh; height: 100dvh;
+  max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+  background: var(--wn-color-lightbox-backdrop, rgba(0, 0, 0, 0.85)); cursor: zoom-out;
+}
+dialog.wn-lightbox[open] { display: flex; align-items: center; justify-content: center; }
+dialog.wn-lightbox::backdrop { background: transparent; }
+.wn-lightbox-img { max-width: 100%; max-height: 100%; object-fit: contain; }
 `
 
 /**
