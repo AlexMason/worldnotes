@@ -149,7 +149,7 @@ Screenshots go in Implementation notes. Manual review is `deployed`: the user te
 ## Steps
 
 - [x] 1. `feature: lightbox inline script and styles (#37 step 1/3)`. Add `src/server/render/lightbox.ts` (`LIGHTBOX_SCRIPT`), the lightbox CSS in `src/core/styles.ts` (`cursor: zoom-in` on `.wn-image-img`, dialog/img/scroll-lock rules, `--wn-color-lightbox-backdrop`), and `src/client/__tests__/lightbox-script.test.ts` (all unit cases above, including the CM6 editor case).
-- [ ] 2. `feature: emit the lightbox on reader pages and the editor shell (#37 step 2/3)`. Add the `<script>` tag in `renderLayout` and `editorShellHtml`, plus assertions in `pages-html.test.ts` and `edit-routes.test.ts`. Then run the real-browser check (reader + editor, desktop + mobile emulation) and record the results in Implementation notes.
+- [x] 2. `feature: emit the lightbox on reader pages and the editor shell (#37 step 2/3)`. Add the `<script>` tag in `renderLayout` and `editorShellHtml`, plus assertions in `pages-html.test.ts` and `edit-routes.test.ts`. Then run the real-browser check (reader + editor, desktop + mobile emulation) and record the results in Implementation notes.
 - [ ] 3. `docs: document the image lightbox (#37 step 3/3)`.
   - `docs/theming.md`: add `--wn-color-lightbox-backdrop` to the §3 table (new "Image lightbox" row) and `.wn-lightbox` / `.wn-lightbox-img` to "Selectors worth knowing".
   - `docs/architecture.md`: the lightbox inline script, its document-level delegation, and that it is emitted on reader pages and the editor shell.
@@ -160,6 +160,25 @@ Screenshots go in Implementation notes. Manual review is `deployed`: the user te
 - *accepted*: An admin theme that restyles `.wn-image-img` with `pointer-events: none` would disable the lightbox. That is the theme author's choice.
 
 ## Implementation notes
+
+- 2026-12-09, worktree provisioning: `node_modules` (hard-linked copy) and `.env` came from the main checkout, as for #17/#20.
+- 2026-12-09, minor deviation (real-browser check): the Testing section named `npm run dev`, but `manual_review: deployed` forbids running `dev_environment`. The check used a throwaway harness in `/tmp` instead, not committed and deleted afterwards. It held:
+  - a reader page generated with `renderLayout` + `renderReaderHtml`;
+  - the editor shell from `editorShellHtml`, mounting `createEditor` over an in-memory page store (esbuild bundle);
+  - a 2400×1600 SVG and a 160×100 SVG, served by `python3 -m http.server`.
+
+  Results:
+  - Reader, desktop (Brave, real clicks):
+    - Clicking an image opens a viewport-sized modal dialog with background `rgba(0, 0, 0, 0.85)` and `html { overflow: hidden }`.
+    - The big image is fitted (887×591 in a 1101×591 viewport). The small one stays 160×100, centred, not upscaled.
+    - Escape closes it, and so does a click.
+    - `scrollY` is the same before opening and after closing.
+    - One early run showed a scroll jump to the page bottom on Escape. It did not reproduce in four later runs (fresh reloads, same sequence), so it is attributed to the harness tab's first lazy-image load.
+  - Editor (headless Chromium, real clicks):
+    - Clicking the collapsed-line image widget opens the lightbox.
+    - The active line, caret (anchor/offset) and editor scroll are unchanged.
+    - Focus moves to the dialog and returns to `.cm-content` on Escape.
+  - Mobile emulation (390×844, touch): tapping opens it, with the image fitted to 390×260. Tapping the backdrop closes it, and scroll is unchanged.
 
 ## Review
 

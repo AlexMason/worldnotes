@@ -9,6 +9,7 @@ import { loadConfig, type ServerConfig } from '../config'
 import { buildApp } from '../app'
 import { createMemoryPagesRepository } from '../db/pages-memory'
 import { seal } from '../auth/session'
+import { LIGHTBOX_SCRIPT } from '../render/lightbox'
 
 const baseEnv = {
   NODE_ENV: 'test',
@@ -109,6 +110,7 @@ describe('editor at /{slug}', () => {
     expect(res.body).toContain('100dvh')
     expect(res.body).toContain('viewport-fit=cover')
     expect(res.body).toContain('client.js')
+    expect(res.body).toContain(`<script>${LIGHTBOX_SCRIPT}</script>`)
     const cfg = JSON.parse(
       JSON.parse(
         /<script id="wn-config" type="application\/json">(.+?)<\/script>/.exec(res.body)![1]!,

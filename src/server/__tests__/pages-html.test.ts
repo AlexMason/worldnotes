@@ -9,6 +9,7 @@ import { createMemorySettingsRepository } from '../db/settings-memory'
 import { createMemoryMediaRepository } from '../db/media-memory'
 import { seal } from '../auth/session'
 import { liveReaderScript } from '../render/live-reader'
+import { LIGHTBOX_SCRIPT } from '../render/lightbox'
 import { pngBytes } from './helpers/media-fixtures'
 
 const baseEnv = {
@@ -132,6 +133,13 @@ describe('SSR pages', () => {
     expect(missing.body).not.toContain('/api/page-events')
     const index = await app.inject({ method: 'GET', url: '/all' })
     expect(index.body).not.toContain('/api/page-events')
+  })
+
+  it('embeds the image lightbox script on reader pages', async () => {
+    await repo.put('pics', { title: 'P', content: '![map](/media/1)' })
+    const reader = await app.inject({ method: 'GET', url: '/pics' })
+    expect(reader.body).toContain('<img class="wn-image-img" src="/media/1"')
+    expect(reader.body).toContain(`<script>${LIGHTBOX_SCRIPT}</script>`)
   })
 
   it('escapes < in the slug embedded in the live script', () => {
