@@ -3,7 +3,7 @@ issue: 37
 title: Click an embedded image to view it full screen (lightbox)
 type: feature
 branch: feature/37-image-lightbox
-status: in-review
+status: reviewed
 created: 2026-12-09
 mode: automated
 manual_review: deployed
@@ -183,3 +183,7 @@ Screenshots go in Implementation notes. Manual review is `deployed`: the user te
 ## Review
 
 Mode: sub-agents
+
+Review skipped at the user's request (2026-12-09): no reviewers were dispatched, so there are no findings. Verification rests on the unit, route and real-browser checks recorded in Implementation notes.
+
+Sign-off: given at plan approval (manual_review: deployed)
